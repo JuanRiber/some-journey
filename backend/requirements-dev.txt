@@ -3,15 +3,15 @@
 -r requirements.txt
 
 pytest==9.2.0
-httpx==0.28.1
+httpx==0.29.0
 # O cliente que o TestClient do Starlette 1.6 passou a pedir (com o httpx ele
 # avisa que o uso está deprecado). Mantido pela organização do Pydantic, do
 # mesmo autor do httpx. O app em si continua no httpx (requirements.txt).
-httpx2==2.16.2
+httpx2==2.18.1
 # Gera e LÊ imagens de verdade nos testes de upload: é o que prova que tirar os
 # metadados não muda nenhum pixel. Só de teste — o servidor não decodifica
 # imagem (app/core/image_metadata.py trabalha nos bytes do arquivo).
 pillow==13.0.0
 # Lint: só defeito (erro de sintaxe, nome que não existe, import sem uso). A
 # configuração está em ruff.toml; não há regra de estilo nem formatador.
-ruff==0.17.6
+ruff==0.17.8

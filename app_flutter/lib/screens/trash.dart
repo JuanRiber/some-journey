@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../api.dart';
 import '../design/components.dart';
@@ -65,6 +66,13 @@ class _TrashScreenState extends State<TrashScreen> {
   /// girando é mais fácil de acompanhar do que três.
   String? _restoring;
 
+  /// As linhas que saíram da lista nesta visita (voltaram, ou já não estavam
+  /// entre os apagados), na ordem em que saíram. Uma leitura da lista que
+  /// começou ANTES de uma delas sair pode chegar depois — ainda com ela.
+  final _saidas = <String>[];
+
+  static String _chave(TrashItem item) => '${item.kind.name}:${item.id}';
+
   @override
   void initState() {
     super.initState();
@@ -83,11 +91,18 @@ class _TrashScreenState extends State<TrashScreen> {
 
   Future<void> _load() async {
     setState(() => _error = null);
+    final saidasAntes = _saidas.length;
     try {
       final page = await Api.instance.listTrash();
       if (!mounted) return;
+      // O que a pessoa restaurou com esta leitura a caminho: o servidor pode
+      // ter lido a lista antes de a volta gravar, e a linha reapareceria.
+      final sairam = _saidas.skip(saidasAntes).toSet();
       setState(() {
-        _items = page.items;
+        _items = [
+          for (final item in page.items)
+            if (!sairam.contains(_chave(item))) item,
+        ];
         _nextCursor = page.nextCursor;
         _moreError = '';
       });
@@ -99,6 +114,9 @@ class _TrashScreenState extends State<TrashScreen> {
         return;
       }
       setState(() => _error = e);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _error = unreadableAnswer());
     }
   }
 
@@ -112,6 +130,14 @@ class _TrashScreenState extends State<TrashScreen> {
     try {
       final page = await Api.instance.listTrash(cursor: cursor);
       if (!mounted) return;
+      if (cursor != _nextCursor) {
+        // A lista foi relida com esta página a caminho: ela continua uma
+        // lista que não está mais na tela, e repetiria ou pularia linhas.
+        // Fica de fora; a continuação certa é pedida a partir da lista nova.
+        setState(() => _loadingMore = false);
+        _completar();
+        return;
+      }
       setState(() {
         _items = [...?_items, ...page.items];
         _nextCursor = page.nextCursor;
@@ -128,11 +154,19 @@ class _TrashScreenState extends State<TrashScreen> {
         _moreError = e.message;
         _loadingMore = false;
       });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _moreError = unreadableAnswer().message;
+        _loadingMore = false;
+      });
     }
   }
 
   void _pertoDoFim() {
-    if (!_rolagem.hasClients) return;
+    // Depois de uma página que falhou, quem pede de novo é o botão do rodapé:
+    // sem conexão, cada movimento no fim da lista disparava outro pedido.
+    if (!_rolagem.hasClients || _moreError.isNotEmpty) return;
     final p = _rolagem.position;
     if (p.pixels >= p.maxScrollExtent - _antesDoFim) _loadMore();
   }
@@ -145,7 +179,7 @@ class _TrashScreenState extends State<TrashScreen> {
   /// com mais itens esperando atrás dele.
   void _completar() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _moreError.isEmpty) _pertoDoFim();
+      if (mounted) _pertoDoFim();
     });
   }
 
@@ -158,8 +192,11 @@ class _TrashScreenState extends State<TrashScreen> {
     final resultado =
         await restoreDeleted(item.kind, item.id, statusBefore: item.status);
     final falha = resultado.failure;
-    if (falha != null && falha.isUnauthorized) {
-      if (mounted) _sair();
+    // Com a tela ainda aqui, sessão vencida é o caminho do login. Se a pessoa
+    // já saiu da lista, ninguém a leva até lá — e o aviso, mais abaixo, diz
+    // que a volta não aconteceu e onde tentar depois de entrar.
+    if (falha != null && falha.isUnauthorized && mounted) {
+      _sair();
       return;
     }
     if (mounted) {
@@ -169,6 +206,7 @@ class _TrashScreenState extends State<TrashScreen> {
       setState(() {
         _restoring = null;
         if (sai) {
+          _saidas.add(_chave(item));
           _items = [
             for (final i in _items ?? const <TrashItem>[])
               if (i.id != item.id || i.kind != item.kind) i,
@@ -182,7 +220,7 @@ class _TrashScreenState extends State<TrashScreen> {
       ..clearSnackBars()
       ..showSnackBar(
         falha == null
-            ? SnackBar(content: Text(resultado.notice!))
+            ? restoredSnackBar(resultado)
             : SnackBar(
                 duration: noticeReadingTime,
                 content: Text(
@@ -353,7 +391,7 @@ class _TrashScreenState extends State<TrashScreen> {
     final trecho = trashExcerpt(item);
     final girando = _restoring == item.id;
     return Padding(
-      key: ValueKey('${item.kind.name}:${item.id}'),
+      key: ValueKey(_chave(item)),
       padding: const EdgeInsets.only(bottom: SJSpace.x3),
       child: SJCard(
         padding: const EdgeInsets.all(SJSpace.x5),
@@ -395,25 +433,20 @@ class _TrashScreenState extends State<TrashScreen> {
               ],
             ),
             const SizedBox(height: SJSpace.x4),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _semOrfa(expiryLabel(item.purgeAt, agora)),
-                    style: SJText.caption(color: s.inkSoft),
-                  ),
-                ),
-                const SizedBox(width: SJSpace.x3),
-                SJButton(
-                  label: 'Restaurar',
-                  variant: SJButtonVariant.secondary,
-                  loading: girando,
-                  // Com uma volta a caminho, as outras linhas esperam.
-                  onPressed: _restoring == null || girando
-                      ? () => _restore(item)
-                      : null,
-                ),
-              ],
+            _FraseEAcao(
+              frase: Text(
+                _semOrfa(expiryLabel(item.purgeAt, agora)),
+                style: SJText.caption(color: s.inkSoft),
+              ),
+              acao: SJButton(
+                label: 'Restaurar',
+                variant: SJButtonVariant.secondary,
+                loading: girando,
+                // Com uma volta a caminho, as outras linhas esperam.
+                onPressed: _restoring == null || girando
+                    ? () => _restore(item)
+                    : null,
+              ),
             ),
           ],
         ),
@@ -484,4 +517,93 @@ class _TrashScreenState extends State<TrashScreen> {
     if (_nextCursor != null) return const Center(child: SJSpinner());
     return const SizedBox.shrink();
   }
+}
+
+/// A frase do prazo e o botão dela: lado a lado, a frase com o que sobra da
+/// largura — ou um embaixo do outro quando, ao lado, a frase teria de partir
+/// uma palavra ao meio.
+///
+/// PORQUÊ um layout próprio, e não `Row` nem `Wrap`. A `Row` nunca desiste do
+/// lado a lado: com a letra do sistema em 160%, no celular de 360, a frase
+/// ficava com menos largura do que "em 30 dias", e em 300% a linha estourava o
+/// cartão. O `Wrap` desiste cedo demais: mede a frase numa linha só e desce o
+/// botão já com a letra normal, onde a frase em duas linhas cabe ao lado. A
+/// pergunta certa usa as duas medidas ao mesmo tempo — "o que sobra ao lado do
+/// botão dá para a palavra mais larga da frase?" —, e só quem faz o layout tem
+/// as duas.
+class _FraseEAcao extends MultiChildRenderObjectWidget {
+  _FraseEAcao({required Widget frase, required Widget acao})
+      : super(children: [frase, acao]);
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderFraseEAcao();
+}
+
+class _Lugar extends ContainerBoxParentData<RenderBox> {}
+
+/// Os dois filhos, nesta ordem: a frase e a ação. Nada acima pergunta o
+/// tamanho antes de medir (`IntrinsicHeight` e afins), então só o layout de
+/// verdade está escrito.
+class _RenderFraseEAcao extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _Lugar>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _Lugar> {
+  /// O vão entre a frase e a ação, nos dois arranjos.
+  static const double _vao = SJSpace.x3;
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _Lugar) child.parentData = _Lugar();
+  }
+
+  @override
+  void performLayout() {
+    assert(constraints.hasBoundedWidth);
+    final frase = firstChild!;
+    final acao = lastChild!;
+    final largura = constraints.maxWidth;
+
+    // O botão ocupa a largura que lhe derem; a DELE é a do rótulo. Limitada à
+    // do cartão: com a letra enorme o rótulo encurta, em vez de vazar.
+    acao.layout(
+      BoxConstraints.tightFor(
+        width: math.min(acao.getMaxIntrinsicWidth(double.infinity), largura),
+      ),
+      parentUsesSize: true,
+    );
+    final sobra = largura - acao.size.width - _vao;
+    // A menor largura em que um parágrafo não parte palavra é a da sua palavra
+    // mais larga — e "em 30 dias" conta como uma (ver `_semOrfa`).
+    final aoLado = sobra >= frase.getMinIntrinsicWidth(double.infinity);
+    frase.layout(
+      BoxConstraints.tightFor(width: aoLado ? sobra : largura),
+      parentUsesSize: true,
+    );
+
+    final double altura;
+    if (aoLado) {
+      altura = math.max(frase.size.height, acao.size.height);
+      _por(frase, Offset(0, (altura - frase.size.height) / 2));
+      _por(
+        acao,
+        Offset(largura - acao.size.width, (altura - acao.size.height) / 2),
+      );
+    } else {
+      altura = frase.size.height + _vao + acao.size.height;
+      _por(frase, Offset.zero);
+      _por(acao, Offset(0, frase.size.height + _vao));
+    }
+    size = constraints.constrain(Size(largura, altura));
+  }
+
+  static void _por(RenderBox filho, Offset onde) =>
+      (filho.parentData! as _Lugar).offset = onde;
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
 }

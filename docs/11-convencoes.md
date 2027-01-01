@@ -144,10 +144,11 @@ só na renderização.
 ## 7. O contrato de listagem: array JSON puro + `X-Next-Cursor`
 
 **Onde.** `backend/app/core/pagination.py` é a fonte única. As rotas que o
-cumprem são `GET /memories` (`backend/app/api/routes/memory.py`) e
-`GET /journeys` (`backend/app/api/routes/journey.py`); `backend/app/main.py`
-expõe o header no CORS. Do lado do app, `app_flutter/lib/api.dart` (`_page`,
-`Page`, `nextCursorHeader`).
+cumprem são `GET /memories` (`backend/app/api/routes/memory.py`),
+`GET /journeys` (`backend/app/api/routes/journey.py`) e `GET /trash`
+(`backend/app/api/routes/trash.py`); `backend/app/main.py` expõe o header no
+CORS. Do lado do app, `app_flutter/lib/api.dart` (`_page`, `Page`,
+`nextCursorHeader`).
 
 **As regras, todas juntas:**
 
@@ -168,7 +169,8 @@ simplesmente não entrega o header, e a lista para na primeira página de 30 sem
 que ninguém perceba. Devolver um envelope em vez do array quebra o app inteiro
 de uma vez.
 
-**Estado real, para não prometer demais.** Só as duas coleções de topo paginam.
+**Estado real, para não prometer demais.** Só as duas coleções de topo e a
+lista dos apagados paginam.
 `GET /journeys/{id}/memories`, `GET /journeys/{id}/tracks` e `GET /life-phases`
 devolvem a lista inteira, sem cursor — e o docstring de `pagination.py` já diz
 exatamente isso.
@@ -319,6 +321,11 @@ desenhados — e nenhum teste ficava vermelho, porque nenhum montava aquela tela
 com o tema. A combinação estava no código desde julho de 2026 e só apareceu em
 janeiro de 2027, numa conferência no navegador. Widget solto pode seguir sem
 tema; teste de **tela**, não.
+
+**Estado real, para não prometer demais.** Só os testes de tela escritos desde
+então montam com o tema (`undo_notice_test`, `trash_screen_test`,
+`trash_large_text_test`). Os anteriores ainda montam sem ele; a regra vale
+para teste novo e para o que for tocado.
 
 ---
 

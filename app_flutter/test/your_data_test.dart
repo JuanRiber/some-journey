@@ -54,11 +54,20 @@ void main() {
     expect(find.textContaining('Só você vê'), findsOneWidget);
     expect(find.textContaining('sem o que o celular anota'), findsOneWidget);
     expect(find.textContaining('não acompanha você em segundo plano'), findsOneWidget);
-    expect(find.textContaining('depois de 30 dias'), findsOneWidget);
+    expect(
+      find.textContaining('é apagado de vez, com as fotos, depois de 30 dias'),
+      findsOneWidget,
+    );
     // O que tem volta e o que não tem: a tela diz onde restaurar, e não promete
     // volta para a foto avulsa, cujo arquivo sai na hora.
     expect(find.textContaining('Configurações › Apagados recentemente'), findsOneWidget);
     expect(find.textContaining('não tem volta'), findsOneWidget);
+    // O servidor tenta apagar o arquivo na hora e não garante que conseguiu:
+    // se o armazenamento falhar, ele sai no expurgo. A tela diz as duas coisas.
+    expect(
+      find.textContaining('se essa remoção falhar, junto com o resto, depois de 30 dias'),
+      findsOneWidget,
+    );
     expect(find.textContaining('Excluir a conta apaga tudo na hora'), findsOneWidget);
   });
 

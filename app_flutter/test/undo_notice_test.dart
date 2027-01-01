@@ -324,6 +324,27 @@ void main() {
       );
     });
 
+    testWidgets('resposta que o app não entende na volta: diz que não deu '
+        'para saber, e onde conferir', (tester) async {
+      // Um 200 que não é o JSON esperado (a página de um proxy, uma API mais
+      // nova). Antes, o aviso sumia com o toque e nada era dito.
+      voltas['/memories/m1/restore'] =
+          () => http.Response('<html>manutenção</html>', 200);
+      await abrirPorCima(tester, const MemoryDetailScreen(memoryId: 'm1'));
+      await apagarMemoria(tester);
+
+      await tester.tap(find.text('Desfazer'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(
+        find.text('Não deu para saber se voltou: o servidor respondeu de um '
+            'jeito que este app não entende. Dá para tentar de novo em '
+            'Configurações › Apagados recentemente.'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('servidor que ainda não conhece a rota: explica, sem "Not Found"',
         (tester) async {
       await abrirPorCima(tester, const MemoryDetailScreen(memoryId: 'm1'));
@@ -494,6 +515,94 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Desfazer'), findsOneWidget);
+    });
+
+    testWidgets('com leitor de tela, o aviso que espera pode ser fechado '
+        'sem desfazer', (tester) async {
+      // Um aviso que não some sozinho precisa de uma saída que não seja
+      // "Desfazer". Sem ela ele ficava na tela pelo resto da sessão — e os
+      // avisos seguintes, de qualquer tela, presos na fila atrás dele.
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      late ScaffoldMessengerState avisos;
+      await tester.pumpWidget(MaterialApp(
+        theme: buildSjTheme(sjLight),
+        home: Builder(builder: (context) {
+          avisos = ScaffoldMessenger.of(context);
+          return const Scaffold(body: SizedBox.expand());
+        }),
+      ));
+      showDeletedNotice(avisos, kind: TrashKind.memory, id: 'm1');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Fechar aviso'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Memória apagada.'), findsNothing);
+      expect(saidos('POST'), isEmpty, reason: 'fechar não desfaz');
+
+      avisos.showSnackBar(const SnackBar(content: Text('OUTRO AVISO')));
+      await tester.pumpAndSettle();
+      expect(find.text('OUTRO AVISO'), findsOneWidget);
+    });
+
+    for (final (modo, esquema) in [('claro', sjLight), ('escuro', sjDark)]) {
+      testWidgets('no $modo, o botão de fechar se vê sobre o fundo do aviso',
+          (tester) async {
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(accessibleNavigation: true);
+        addTearDown(
+            tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+        late ScaffoldMessengerState avisos;
+        await tester.pumpWidget(MaterialApp(
+          theme: buildSjTheme(esquema),
+          home: Builder(builder: (context) {
+            avisos = ScaffoldMessenger.of(context);
+            return const Scaffold(body: SizedBox.expand());
+          }),
+        ));
+        showDeletedNotice(avisos, kind: TrashKind.memory, id: 'm1');
+        await tester.pumpAndSettle();
+
+        final fundo = tester
+            .widget<Material>(find
+                .descendant(
+                    of: find.byType(SnackBar), matching: find.byType(Material))
+                .first)
+            .color!;
+        final icone = find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.byIcon(Icons.close),
+        );
+        final tinta = IconTheme.of(tester.element(icone)).color!;
+
+        expect(_contraste(tinta, fundo), greaterThanOrEqualTo(4.5));
+        // E o alvo do toque é de dedo, não de ponteiro.
+        final alvo = tester.getSize(find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.byType(IconButton),
+        ));
+        expect(alvo.shortestSide, greaterThanOrEqualTo(44));
+      });
+    }
+
+    testWidgets('sem leitor de tela o aviso some sozinho, e não leva botão '
+        'de fechar', (tester) async {
+      late ScaffoldMessengerState avisos;
+      await tester.pumpWidget(MaterialApp(
+        theme: buildSjTheme(sjLight),
+        home: Builder(builder: (context) {
+          avisos = ScaffoldMessenger.of(context);
+          return const Scaffold(body: SizedBox.expand());
+        }),
+      ));
+
+      showDeletedNotice(avisos, kind: TrashKind.memory, id: 'm1');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Desfazer'), findsOneWidget);
+      expect(find.byTooltip('Fechar aviso'), findsNothing);
     });
 
     testWidgets('apagar duas coisas seguidas: vale o aviso da última',

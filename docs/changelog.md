@@ -1271,8 +1271,9 @@ desfaz, e depois, numa lista em Configurações.
 - **Desfazer logo depois de apagar.** Apagar uma memória ou excluir uma jornada mostra
   "Memória apagada." ou "Jornada excluída." com **Desfazer**, na tela que fica por baixo. O
   aviso dura 8 segundos — os 4 do padrão não dão para ler, perceber o engano e alcançar o
-  botão — e, com leitor de tela ligado, espera a pessoa. Apagar duas coisas seguidas mostra só
-  o aviso da última; a primeira continua na lista.
+  botão — e, com leitor de tela ligado, espera a pessoa e ganha um botão **Fechar aviso**
+  (a única saída não pode ser desfazer). Apagar duas coisas seguidas mostra só o aviso da
+  última; a primeira continua na lista.
 - **A lista.** Configurações › Backup e dados › **Apagados recentemente**: memórias e jornadas
   juntas, da exclusão mais recente para a mais antiga — é como a pessoa procura ("apaguei
   ontem"), e não por tipo. Cada linha diz o que é ("Memória · 10 de março de 2026 · Praia de
@@ -1288,7 +1289,9 @@ desfaz, e depois, numa lista em Configurações.
   encerrado.
 - **O vínculo só volta com os dois lados.** Memória restaurada cuja jornada continua apagada
   volta solta e entra no rastro quando a jornada voltar — e o mesmo na ordem contrária. O que
-  foi desvinculado à mão não volta, e a memória que entrou em outra jornada não é puxada.
+  foi desvinculado à mão não volta, e a memória que entrou em outra jornada não é puxada. A
+  memória volta para a jornada em que estava ao ser apagada, não para uma anterior; e, se
+  duas jornadas apagadas esperam pela mesma memória, fica com ela a que voltar primeiro.
 - **Não têm volta:** a foto e a música removidas uma a uma (o arquivo da foto sai na hora), a
   fase e o trecho de GPS apagado sozinho.
 - **API:** `GET /trash` (array puro + `X-Next-Cursor`, como as outras listas),
@@ -1299,8 +1302,10 @@ desfaz, e depois, numa lista em Configurações.
   `0020_trash_indexes` cria dois índices parciais nas linhas apagadas, que servem a lista.
 - **Como a volta sabe o que saiu junto: pelo carimbo.** Apagar marca a linha e os vínculos
   dela na mesma transação, com o mesmo `deleted_at`; restaurar traz o que tem exatamente
-  aquele instante. Sem coluna nova, e vale para o que já estava apagado antes desta versão.
-  A decisão está em `04-decisoes-tecnicas.md`.
+  aquele instante. Sem coluna nova, e vale para o que já estava apagado antes desta versão —
+  com uma exceção: uma exclusão enviada duas vezes ao mesmo tempo, antes desta versão, pode
+  ter deixado a linha com um carimbo e os vínculos com outro, e essa jornada volta sem os
+  pontos. A decisão está em `04-decisoes-tecnicas.md`.
 
 ### O que mudou além da volta
 - **A confirmação de "Apagar memória" aparecia sem os botões.** Achado ao conferir esta
@@ -1310,8 +1315,9 @@ desfaz, e depois, numa lista em Configurações.
   Em debug isso é exceção de layout; em release, os botões só não são desenhados. A
   combinação está no código desde julho de 2026, e nenhum teste a via porque os testes
   montavam a tela sem o tema do app. Corrigido: o botão tem tamanho mínimo próprio, e a `Row`
-  virou `Wrap`, para o segundo descer em vez de vazar com letra grande. Os testes dessa tela
-  passaram a montar com `buildSjTheme`, e a regra virou o item 15 de `11-convencoes.md`.
+  virou `Wrap`, para o segundo descer em vez de vazar com letra grande. Os testes novos
+  dessa tela (`undo_notice_test`) montam com `buildSjTheme`, e a regra virou o item 15 de
+  `11-convencoes.md`; os testes antigos dela ainda montam sem o tema.
 - **A jornada aberta relê quando algo muda por baixo dela.** Voltar de uma memória que foi
   editada ou apagada relê a jornada — a parada apagada continuava no roteiro, ao lado do
   aviso de que tinha sido apagada. Restaurar também relê (`Api.restores`). Só olhar e voltar
@@ -1332,18 +1338,63 @@ desfaz, e depois, numa lista em Configurações.
 - **"O que guardamos sobre você"** ganhou duas frases: onde restaurar, e que a foto removida
   de uma memória não tem volta.
 
+### Revisão antes de mesclar
+Dois revisores leram o diff — um o backend, outro o app — sem ver as conclusões de quem o
+escreveu. Nenhum achado crítico. Cada achado foi conferido no código antes de virar
+mudança, e cada mudança começou por um teste que falhava.
+
+- **Duas exclusões iguais, uma por cima da outra, perdiam os vínculos.** O pedido lia a
+  linha, esperava a fila da pessoa e gravava sem reler: o segundo trocava o carimbo da
+  linha, e os vínculos ficavam com o da primeira — a jornada voltava vazia, a memória fora
+  da jornada. Quem espera a fila agora relê depois dela; o segundo pedido responde **404**,
+  como responderia se chegasse depois.
+- **A volta dependia da ordem em dois casos**, e não depende mais. O lugar no rastro: quem
+  estava lá quando a jornada foi apagada fica onde estava, e a parada que tinha saído antes
+  vai para o fim, volte primeiro a memória ou a jornada. E a memória que passou por duas
+  jornadas volta para aquela em que estava ao ser apagada.
+- **Um trecho de GPS podia voltar terminando antes de começar** (aparelho com o relógio
+  adiantado). Fecha no próprio começo.
+- **A lista do app, com duas leituras se cruzando.** Atualizar com a página seguinte a
+  caminho repetia ou pulava linhas: a página velha agora fica de fora. Restaurar com uma
+  atualização a caminho fazia a linha reaparecer. Depois de uma página que falhou, rolar
+  disparava um pedido a cada movimento: quem pede de novo é o botão.
+- **Resposta que o app não entende** (um 200 que não é o JSON esperado) deixava a lista
+  girando para sempre, ou uma linha girando com as outras desligadas, e o Desfazer sem
+  dizer nada. Vira a falha de sempre, com "Tentar de novo"; ao restaurar, o aviso diz que
+  não deu para saber se voltou.
+- **Letra grande no celular estreito.** Com a letra do sistema em 160%, a 360 de largura,
+  a frase do prazo partia no meio de "em 30 dias"; em 300%, a linha estourava o cartão. O
+  botão desce para baixo da frase só quando ao lado ela teria de partir uma palavra — com a
+  letra normal, nada muda.
+- **Pequenos:** o aviso que explica a jornada em pausa fica 8 segundos, como os outros que
+  explicam; a sessão que vence com a pessoa já fora da lista deixou de passar calada; o
+  período da jornada na lista escreve o ano uma vez ("março — junho de 2026"), como a
+  estante; e "O que guardamos sobre você" deixou de prometer que o arquivo da foto removida
+  sai sempre na hora — se essa remoção falhar, ele sai no expurgo.
+- **Ficou para depois, de propósito:** um "Restaurando…" entre o toque em Desfazer e a
+  resposta; a jornada aberta que pode ficar com a mais velha de duas leituras cruzadas; o
+  nome do item no rótulo de cada "Restaurar", para quem navega só pelos botões; o aviso na
+  janela larga, que ocupa a largura toda; e um código próprio no 404 do item, para o app
+  não depender da frase. Dois índices para a busca da volta também ficaram de fora: com o
+  tamanho de hoje não fazem diferença.
+
 ### Testes e o que não foi conferido
-- Backend: **637 testes** (eram 599). Os 38 novos estão em `tests/test_trash.py`: a lista
+- Backend: **651 testes** (eram 599). Os 52 novos estão em `tests/test_trash.py`: a lista
   (ordem, prazo, dono, paginação, miniatura), a volta da memória e da jornada (lugar no
-  rastro, pausa, trecho aberto, vínculo nas duas ordens, repetição, 404 uniforme, teto de
-  escritas) e as corridas — a fila por pessoa, vista por uma segunda conexão; o 409; a trava
-  do expurgo.
-- App: **839 testes** (eram 760), no fuso local e em UTC. Os 79 novos: as regras sem tela
-  (`trash_domain_test`), o cliente (`trash_api_test`), a lista (`trash_screen_test`) e o
-  Desfazer nas telas de memória e de jornada (`undo_notice_test`), com o contraste de
-  "Desfazer" medido nos dois modos.
-- **Cada regra foi tirada do código, uma por vez, para ver um teste cair:** 18 no backend e
-  33 no app, todas pegas. Os scripts são descartáveis e não ficaram no repositório.
+  rastro nas duas ordens, pausa, trecho aberto, vínculo nas duas ordens, repetição, 404
+  uniforme, teto de escritas) e as corridas — a fila por pessoa, vista por uma segunda
+  conexão; duas exclusões sobrepostas; o 409, com o banco recusando de verdade; a trava do
+  expurgo, com a restauração chegando antes e depois; e o nível de isolamento de que a fila
+  depende.
+- App: **861 testes** (eram 760), no fuso local e em UTC. Os 101 novos: as regras sem tela
+  (`trash_domain_test`), o cliente (`trash_api_test`), a lista (`trash_screen_test`), a
+  lista com a letra aumentada e as fontes de verdade (`trash_large_text_test`) e o Desfazer
+  nas telas de memória e de jornada (`undo_notice_test`), com o contraste de "Desfazer" e do
+  botão de fechar medido nos dois modos.
+- **Cada regra foi tirada do código, uma por vez, para ver um teste cair:** 29 no backend e
+  33 no app, todas pegas. Na revisão, cada correção do app começou por um teste visto
+  falhando; os que só fixam o que já valia (a letra normal, o aviso sem leitor de tela)
+  passaram de primeira. Os scripts são descartáveis e não ficaram no repositório.
 - `ruff`, a paridade cliente/API ("Sem deriva"), `flutter analyze --fatal-infos lib test` e o
   Alembic (sobe, desce, sobe e `check` num banco vazio) limpos.
 - **Conferido no navegador:** o build web de release contra a API local, num banco
@@ -1352,9 +1403,11 @@ desfaz, e depois, numa lista em Configurações.
   e no mesmo lugar do rastro; a linha em Configurações; a lista; restaurar memória e jornada
   pela lista; excluir uma jornada em curso, Desfazer e encontrá-la em curso com os pontos; e
   a jornada que volta em pausa porque outra começou.
-- **Não conferido:** o app e a API publicados (a API publicada ainda não tem estas rotas; a
-  resposta do app a isso está em teste, não foi vista de verdade); um celular de verdade; o
-  leitor de tela (a espera do aviso está em teste, não foi ouvida); as animações (o painel
-  do navegador não as roda quando está oculto); "Desfazer" no modo escuro a olho (só a conta
-  do contraste); e os dois avisos de falha da lista, que entraram depois da conferência no
-  navegador e estão só em teste de widget.
+- **Não conferido:** o app e a API publicados (a resposta do app a uma API sem estas rotas
+  está em teste, não foi vista de verdade); um celular de verdade; o leitor de tela (a
+  espera do aviso e o botão de fechar estão em teste, não foram ouvidos); as animações (o
+  painel do navegador não as roda quando está oculto); "Desfazer" no modo escuro a olho (só
+  a conta do contraste); e tudo o que veio depois da conferência no navegador, que está só
+  em teste de widget: os dois avisos de falha da lista e as mudanças da revisão — entre
+  elas o botão que desce com a letra grande, medido com as fontes do app mas não visto numa
+  tela.

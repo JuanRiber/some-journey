@@ -132,7 +132,16 @@ void main() {
           startedAt: '2026-03-01T00:00:00Z',
           endedAt: '2026-06-08T00:00:00Z',
         )),
-        'Jornada · março de 2026 — junho de 2026',
+        // O ano uma vez só, como na estante das jornadas.
+        'Jornada · março — junho de 2026',
+      );
+      expect(
+        trashSubtitle(_item(
+          kind: 'journey',
+          startedAt: '2025-12-20T00:00:00Z',
+          endedAt: '2026-02-03T00:00:00Z',
+        )),
+        'Jornada · dezembro de 2025 — fevereiro de 2026',
       );
       expect(
         trashSubtitle(_item(

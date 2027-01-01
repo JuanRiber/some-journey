@@ -149,8 +149,9 @@ class YourDataScreen extends StatelessWidget {
                     'com as fotos, depois de 30 dias.',
                 'Nesse meio-tempo, uma memória ou uma jornada apagada pode '
                     'voltar: fica em Configurações › Apagados recentemente.',
-                'Já a foto que você remove de uma memória não tem volta: o '
-                    'arquivo é apagado na hora.',
+                'Já a foto que você remove de uma memória não tem volta. O '
+                    'arquivo é apagado na hora — e, se essa remoção falhar, '
+                    'junto com o resto, depois de 30 dias.',
                 'Excluir a conta apaga tudo na hora: memórias, fotos, '
                     'jornadas, percursos, fases e perfil. Não fica cópia.',
               ],

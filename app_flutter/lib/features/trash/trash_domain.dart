@@ -145,7 +145,8 @@ String _dia(String iso) {
 /// A linha de apoio: o que é, de quando e de onde.
 ///
 /// "Memória · 10 de março de 2026 · Praia de Iracema" ou
-/// "Jornada · março de 2026 — junho de 2026".
+/// "Jornada · março — junho de 2026" (dentro do mesmo ano, o ano aparece uma
+/// vez só — como na estante das jornadas).
 String trashSubtitle(TrashItem item) {
   final partes = <String>[trashKindLabel(item.kind)];
   switch (item.kind) {
@@ -159,7 +160,15 @@ String trashSubtitle(TrashItem item) {
       if (inicio != null && fim != null) {
         final a = _mesAno(inicio);
         final b = _mesAno(fim);
-        partes.add(a == b ? a : '$a — $b');
+        final de = DateTime.parse(inicio).toUtc();
+        final mesmoAno = de.year == DateTime.parse(fim).toUtc().year;
+        partes.add(
+          a == b
+              ? a
+              : mesmoAno
+                  ? '${_meses[de.month - 1]} — $b'
+                  : '$a — $b',
+        );
       } else if (inicio != null) {
         partes.add('desde ${_mesAno(inicio)}');
       }

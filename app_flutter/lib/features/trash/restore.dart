@@ -20,13 +20,35 @@ import 'trash_domain.dart';
 /// própria diretriz recomenda (de quatro a dez).
 const noticeReadingTime = Duration(seconds: 8);
 
+/// A falha que não chegou como [ApiError]: o servidor respondeu, mas não com
+/// o que este app sabe ler — a página de um proxy no lugar do JSON, ou uma API
+/// mais nova com um campo diferente.
+///
+/// O cliente só transforma em [ApiError] o transporte e o status; o que vem
+/// num 200 ilegível estoura como `FormatException` ou `TypeError`. Sem passar
+/// por aqui, a exceção atravessava as telas: um giro sem fim na lista, uma
+/// linha girando com as outras desligadas, um "Desfazer" que não dizia nada.
+ApiError unreadableAnswer([String? message]) => ApiError(
+      0,
+      message ?? 'O servidor respondeu de um jeito que este app não entende.',
+      kind: ApiFailure.serverError,
+    );
+
 /// Como terminou uma tentativa de restaurar.
 class RestoreOutcome {
-  const RestoreOutcome.restored(String this.notice) : failure = null;
-  const RestoreOutcome.failed(ApiError this.failure) : notice = null;
+  const RestoreOutcome.restored(String this.notice, {this.explains = false})
+      : failure = null;
+  const RestoreOutcome.failed(ApiError this.failure)
+      : notice = null,
+        explains = false;
 
   /// O que dizer quando voltou ("Memória restaurada."); null se não voltou.
   final String? notice;
+
+  /// A frase diz mais do que "voltou" — a jornada que volta em pausa, e por
+  /// quê. Uma explicação pede o tempo de uma leitura ([noticeReadingTime]), e
+  /// não o de uma confirmação.
+  final bool explains;
 
   /// Por que não voltou; null se voltou.
   final ApiError? failure;
@@ -50,16 +72,33 @@ Future<RestoreOutcome> restoreDeleted(
         return RestoreOutcome.restored(restoredNotice(kind));
       case TrashKind.journey:
         final jornada = await Api.instance.restoreJourney(id);
-        return RestoreOutcome.restored(restoredNotice(
+        final aviso = restoredNotice(
           kind,
           statusBefore: statusBefore,
           statusAfter: jornada.status,
-        ));
+        );
+        return RestoreOutcome.restored(
+          aviso,
+          explains: aviso != restoredNotice(kind),
+        );
     }
   } on ApiError catch (e) {
     return RestoreOutcome.failed(e);
+  } catch (_) {
+    // Pode ter voltado e a resposta é que não se leu: não dá para afirmar nem
+    // uma coisa nem outra. Restaurar de novo não faz mal — o que já voltou
+    // responde 200.
+    return RestoreOutcome.failed(unreadableAnswer(
+      'Não deu para saber se voltou: o servidor respondeu de um jeito que '
+      'este app não entende.',
+    ));
   }
 }
+
+/// O aviso de que voltou, pelo tempo que a frase pede.
+SnackBar restoredSnackBar(RestoreOutcome resultado) => resultado.explains
+    ? SnackBar(duration: noticeReadingTime, content: Text(resultado.notice!))
+    : SnackBar(content: Text(resultado.notice!));
 
 /// Mostra "Memória apagada." com **Desfazer**.
 ///
@@ -75,7 +114,8 @@ Future<RestoreOutcome> restoreDeleted(
 /// porque o padrão do Flutter, para um aviso COM ação, é ficar na tela até
 /// alguém tocar nele — e "Memória apagada" colado no rodapé pelo resto da
 /// sessão deixa de ser um aviso. Só com leitor de tela ele espera: quem navega
-/// por voz não alcança um botão em oito segundos.
+/// por voz não alcança um botão em oito segundos. E, esperando, ganha um botão
+/// de fechar ([_ComFechar]): a única saída não pode ser "Desfazer".
 void showDeletedNotice(
   ScaffoldMessengerState messenger, {
   required TrashKind kind,
@@ -83,20 +123,54 @@ void showDeletedNotice(
   String? statusBefore,
 }) {
   if (!messenger.mounted) return;
+  final espera =
+      MediaQuery.maybeAccessibleNavigationOf(messenger.context) ?? false;
+  final frase = Text(deletedNotice(kind));
   messenger
     // Um aviso por vez: apagar duas coisas seguidas não deixa a segunda
     // esperando oito segundos atrás da primeira (que continua na lista).
     ..clearSnackBars()
     ..showSnackBar(SnackBar(
       duration: noticeReadingTime,
-      persist:
-          MediaQuery.maybeAccessibleNavigationOf(messenger.context) ?? false,
-      content: Text(deletedNotice(kind)),
+      persist: espera,
+      content: espera ? _ComFechar(messenger: messenger, child: frase) : frase,
       action: SnackBarAction(
         label: 'Desfazer',
         onPressed: () => _undo(messenger, kind, id, statusBefore),
       ),
     ));
+}
+
+/// A frase de um aviso que não some sozinho, com o botão que o fecha.
+///
+/// Sem ele, quem usa leitor de tela e apagou DE PROPÓSITO ficava com o aviso
+/// na tela pelo resto da sessão — e os avisos seguintes, de qualquer tela,
+/// presos na fila atrás dele, porque o app mostra um de cada vez.
+///
+/// PORQUÊ não o `showCloseIcon` do próprio `SnackBar`: o nome daquele botão
+/// vem das traduções do Material, que este app não carrega — o leitor de tela
+/// diria "Close".
+class _ComFechar extends StatelessWidget {
+  const _ComFechar({required this.messenger, required this.child});
+
+  final ScaffoldMessengerState messenger;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        children: [
+          Expanded(child: child),
+          IconButton(
+            tooltip: 'Fechar aviso',
+            // A cor da frase: a que o tema já garante legível sobre o aviso.
+            color: DefaultTextStyle.of(context).style.color,
+            onPressed: () => messenger.hideCurrentSnackBar(
+              reason: SnackBarClosedReason.dismiss,
+            ),
+            icon: const Icon(Icons.close, size: 20),
+          ),
+        ],
+      );
 }
 
 Future<void> _undo(
@@ -110,7 +184,7 @@ Future<void> _undo(
   final falha = resultado.failure;
   messenger.showSnackBar(
     falha == null
-        ? SnackBar(content: Text(resultado.notice!))
+        ? restoredSnackBar(resultado)
         : SnackBar(
             duration: noticeReadingTime,
             content: Text(undoFailure(kind, falha.status, falha.message)),

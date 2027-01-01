@@ -92,14 +92,6 @@ KNOWN_GAPS: dict[Endpoint, str] = {
         "seria uma ida à rede para receber o que já está em tela. Fica de pé "
         "porque é o par natural de PATCH e DELETE no mesmo caminho."
     ),
-    Endpoint("GET", "/journeys/{}/memories"): (
-        "Redundante: GET /journeys/{id} devolve JourneyDetailRead, que já traz "
-        "`points` com as memórias da jornada — e é por ali que o app lê. Esta "
-        "rota parecia alcançada até outubro de 2026 só porque o cliente Expo "
-        "declarava um wrapper que nenhuma tela chamava; removido o Expo, ela "
-        "apareceu pelo que é. Fica de pé porque o contrato está publicado, sem "
-        "cliente porque não há o que ela resolva."
-    ),
     Endpoint("GET", "/health/ready"): (
         "Readiness e keep-warm. Também é infraestrutura: o app não deve decidir "
         "nada a partir dela, só tentar a chamada real e tratar o erro."

@@ -52,6 +52,8 @@ exposto no CORS. É por ele que o app distingue "renove e tente de novo" dos out
 - ✅ `PATCH /memories/{id}` — edição parcial (lat/long sempre juntas). Em `life_phase_id`,
   e só nele, `null` **solta** a memória da fase — um id não tem string vazia que o substitua
 - ✅ `DELETE /memories/{id}` — soft delete (204)
+- ✅ `POST /memories/{id}/restore` — desfaz a exclusão, dentro do prazo (ver **Apagados
+  recentemente**)
 
 IDs inexistentes ou de outro usuário → **404** uniforme.
 
@@ -95,6 +97,8 @@ memória (**409**). As faixas viajam junto da memória em `GET /memories` e
 - ✅ `PATCH /journeys/{id}` — edita título, descrição, `mood`, `is_private`, datas e
   `life_phase_id` (aqui `null` solta a jornada da fase)
 - ✅ `DELETE /journeys/{id}` — soft delete (não apaga memórias)
+- ✅ `POST /journeys/{id}/restore` — desfaz a exclusão, dentro do prazo (ver **Apagados
+  recentemente**)
 
 ## Capa da jornada  (privadas)
 - ✅ `POST /journeys/{id}/cover` — define a capa (Supabase Storage; grava `cover_image_path`)
@@ -168,6 +172,33 @@ para contá-las. Ver [`09-perfil.md`](09-perfil.md).
 - ✅ `PATCH /me/profile` — edita `name`, `username` e `bio`
 - ✅ `POST /me/avatar` — envia o avatar (Supabase Storage)
 - ✅ `DELETE /me/avatar` — remove o avatar
+
+## Apagados recentemente  (privadas)
+O que a pessoa apagou e ainda pode voltar: **memórias e jornadas** dentro do prazo do
+expurgo (`PURGE_DELETED_AFTER_DAYS`, 30 dias). Foto e música tiradas uma a uma, fases e
+trechos de GPS apagados um a um não entram.
+
+- ✅ `GET /trash` — memórias e jornadas apagadas **na mesma lista**, da exclusão mais
+  recente para a mais antiga, com **paginação keyset** (`?limit=&cursor=`). Cada item traz
+  `kind` (`memory` | `journey`), `id`, `title`, `excerpt` (o começo do texto ou da
+  descrição), `image_url`, `deleted_at` e `purge_at` (quando some de vez). A memória traz
+  também `occurred_at` e `place_label`; a jornada, `status` (o de antes de ser apagada),
+  `started_at` e `ended_at`. O que é do outro tipo vem `null`.
+- ✅ `POST /memories/{id}/restore` — a memória volta inteira (texto, fotos, músicas) e para
+  a jornada de onde saiu, na posição que tinha; se a posição foi ocupada, vai para o fim do
+  rastro. Responde a memória, como `GET /memories/{id}`.
+- ✅ `POST /journeys/{id}/restore` — a jornada volta com os pontos e os trechos de GPS. A que
+  estava `active` volta `paused` se já houver outra em curso; um trecho que estava aberto
+  volta fechado. Responde a jornada, como `PATCH /journeys/{id}`.
+
+Restaurar o que já está de volta responde **200** com o item — tocar duas vezes não é erro.
+Fora do prazo, inexistente ou de outra pessoa → **404** uniforme. **409** quando a volta
+esbarra em outra escrita no mesmo instante; repetir resolve. As duas voltas contam no teto
+de escritas (**429**).
+
+O vínculo entre memória e jornada só volta quando os **dois** lados estão de volta, em
+qualquer ordem. O que foi desvinculado à mão não volta, e a memória que entrou em outra
+jornada depois não é puxada de volta. Ver [`04-decisoes-tecnicas.md`](04-decisoes-tecnicas.md).
 
 ## Exemplos de payload
 

@@ -24,6 +24,7 @@ import 'screens/profile.dart';
 import 'screens/register.dart';
 import 'screens/settings.dart';
 import 'screens/tabs.dart';
+import 'screens/trash.dart';
 import 'screens/your_data.dart';
 
 Future<void> main() async {
@@ -53,6 +54,8 @@ final _rotas = <String, WidgetBuilder>{
   '/change-password': (_) => const ChangePasswordScreen(),
   '/delete-account': (_) => const DeleteAccountScreen(),
   '/your-data': (_) => const YourDataScreen(),
+  // O que foi apagado e ainda pode voltar (Configurações › Backup e dados).
+  '/trash': (_) => const TrashScreen(),
   '/tabs': (_) => const TabsScreen(),
   '/journeys': (_) => const JourneysScreen(),
   '/journey-new': (_) => const JourneyNewScreen(),

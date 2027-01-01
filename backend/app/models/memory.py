@@ -67,6 +67,19 @@ class Memory(Base):
             "created_at",
             postgresql_where=sql_text("deleted_at IS NULL AND geocoded_at IS NULL"),
         ),
+        # O espelho dos de cima: parcial nas linhas APAGADAS. "Apagados
+        # recentemente" (GET /trash) é a única consulta que as procura, e os
+        # índices parciais em `deleted_at IS NULL` não a servem — sem este ela
+        # varreria a tabela inteira. Guarda só o que ainda não foi expurgado;
+        # percorrido de trás para a frente dá a ordem da lista
+        # (deleted_at DESC, id DESC).
+        Index(
+            "ix_memories_user_deleted",
+            "user_id",
+            "deleted_at",
+            "id",
+            postgresql_where=sql_text("deleted_at IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

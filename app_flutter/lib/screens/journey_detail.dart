@@ -15,6 +15,8 @@ import '../features/sync/seen.dart';
 import '../features/tracks/track_list.dart';
 import '../features/tracks/track_panel.dart';
 import '../features/tracks/track_recorder.dart';
+import '../features/trash/restore.dart';
+import '../features/trash/trash_domain.dart';
 import '../models.dart';
 import '../widgets/api_error_view.dart';
 import '../widgets/atlas_map.dart';
@@ -139,7 +141,20 @@ class _JourneyDetailScreenState extends State<JourneyDetailScreen> {
   @override
   void initState() {
     super.initState();
+    Api.instance.restores.addListener(_algoVoltou);
     _load();
+  }
+
+  /// Algo apagado foi restaurado — o "Desfazer" de uma memória apagada de
+  /// dentro desta jornada acontece com esta tela por baixo, e a parada tem de
+  /// voltar ao roteiro.
+  ///
+  /// Esta tela NÃO escuta as escritas comuns (`Api.changes`), de propósito:
+  /// com o gravador ligado há uma a cada lote de GPS, e a página inteira seria
+  /// relida a cada vinte segundos. Restaurar é raro e sempre muda o que está
+  /// aqui; por isso tem aviso próprio.
+  void _algoVoltou() {
+    if (mounted) _load();
   }
 
   /// Busca o percurso real. Falha aqui NÃO derruba a tela: a jornada continua
@@ -288,6 +303,7 @@ class _JourneyDetailScreenState extends State<JourneyDetailScreen> {
 
   @override
   void dispose() {
+    Api.instance.restores.removeListener(_algoVoltou);
     _recorder?.dispose();
     super.dispose();
   }
@@ -301,8 +317,15 @@ class _JourneyDetailScreenState extends State<JourneyDetailScreen> {
     }
   }
 
-  void _openMemory(String id) =>
-      Navigator.of(context).pushNamed('/memory', arguments: id);
+  /// Abre a memória e, na volta, relê se algo foi escrito enquanto ela esteve
+  /// aberta — editada, apagada. Sem isso a parada que a pessoa acabou de apagar
+  /// continuava no roteiro, ao lado do aviso de que ela tinha sido apagada. Só
+  /// olhar e voltar não custa uma requisição.
+  Future<void> _openMemory(String id) async {
+    final antes = Api.instance.changes.value;
+    await Navigator.of(context).pushNamed('/memory', arguments: id);
+    if (mounted && Api.instance.changes.value != antes) _load();
+  }
 
   Future<void> _newMemory(String journeyId) async {
     await Navigator.of(context).pushNamed('/memory-new', arguments: journeyId);
@@ -1013,8 +1036,20 @@ class _JourneyDetailScreenState extends State<JourneyDetailScreen> {
                 onPressed: _busy
                     ? null
                     : () async {
+                        // Pego ANTES de excluir: o aviso com "Desfazer"
+                        // aparece na tela que fica por baixo, quando esta já
+                        // saiu (ver features/trash/restore.dart).
+                        final avisos = ScaffoldMessenger.of(context);
                         try {
                           await Api.instance.deleteJourney(j.id);
+                          showDeletedNotice(
+                            avisos,
+                            kind: TrashKind.journey,
+                            id: j.id,
+                            // Com o estado de antes, o aviso da volta explica
+                            // a jornada em curso que retorna em pausa.
+                            statusBefore: j.status,
+                          );
                           if (mounted) Navigator.of(context).pop();
                         } on ApiError catch (e) {
                           if (mounted) setState(() => _error = e.message);

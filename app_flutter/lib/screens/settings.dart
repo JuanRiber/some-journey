@@ -135,9 +135,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const _Row(label: 'Visibilidade das jornadas', soon: true),
             ]),
 
-            const _Section(title: 'Backup e dados', children: [
-              _Row(label: 'Exportar meus dados', soon: true),
-              _Row(label: 'Exportar PDF da jornada', soon: true),
+            _Section(title: 'Backup e dados', children: [
+              // O que a pessoa apagou fica guardado por 30 dias; é daqui que
+              // ela traz de volta.
+              _Row(
+                label: 'Apagados recentemente',
+                onTap: () => Navigator.of(context).pushNamed('/trash'),
+              ),
+              const _Row(label: 'Exportar meus dados', soon: true),
+              const _Row(label: 'Exportar PDF da jornada', soon: true),
             ]),
 
             const _Section(title: 'Idioma', children: [

@@ -55,6 +55,10 @@ void main() {
     expect(find.textContaining('sem o que o celular anota'), findsOneWidget);
     expect(find.textContaining('não acompanha você em segundo plano'), findsOneWidget);
     expect(find.textContaining('depois de 30 dias'), findsOneWidget);
+    // O que tem volta e o que não tem: a tela diz onde restaurar, e não promete
+    // volta para a foto avulsa, cujo arquivo sai na hora.
+    expect(find.textContaining('Configurações › Apagados recentemente'), findsOneWidget);
+    expect(find.textContaining('não tem volta'), findsOneWidget);
     expect(find.textContaining('Excluir a conta apaga tudo na hora'), findsOneWidget);
   });
 

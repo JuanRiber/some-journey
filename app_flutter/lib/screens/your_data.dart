@@ -147,6 +147,10 @@ class YourDataScreen extends StatelessWidget {
               itens: const [
                 'O que você apaga some da tela na hora e é apagado de vez, '
                     'com as fotos, depois de 30 dias.',
+                'Nesse meio-tempo, uma memória ou uma jornada apagada pode '
+                    'voltar: fica em Configurações › Apagados recentemente.',
+                'Já a foto que você remove de uma memória não tem volta: o '
+                    'arquivo é apagado na hora.',
                 'Excluir a conta apaga tudo na hora: memórias, fotos, '
                     'jornadas, percursos, fases e perfil. Não fica cópia.',
               ],

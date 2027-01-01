@@ -79,8 +79,20 @@
 - **Apagado não é para sempre guardado.** O que foi apagado há mais de 30 dias
   (`PURGE_DELETED_AFTER_DAYS`) é apagado de vez — a linha e os arquivos. Vale para memória,
   jornada, trecho de GPS, fase, e para a foto ou a música tirada de uma memória que
-  continua. O prazo existe para o toque errado ter volta; não há tela de desfazer ainda, mas
-  dentro dele o dado está inteiro no banco. **(impl.)**
+  continua. O prazo existe para o toque errado ter volta. **(impl.)**
+- **Dentro do prazo, memória e jornada voltam.** Logo depois de apagar aparece um aviso com
+  *Desfazer*; depois dele, a lista fica em Configurações › Apagados recentemente, dizendo
+  quanto tempo cada item ainda tem. A memória volta inteira — texto, fotos, músicas — e para
+  a jornada de onde saiu, na posição que tinha (ou no fim do rastro, se a posição foi
+  ocupada). A jornada volta com os pontos e os trechos de GPS; a que estava em curso volta
+  **em pausa** se outra já estiver em curso, e um trecho que estava aberto volta fechado.
+  **(impl.)**
+- **O vínculo só volta com os dois lados.** Memória restaurada cuja jornada continua apagada
+  volta solta, e entra no rastro quando a jornada voltar — e o mesmo na ordem contrária. O
+  que a pessoa desvinculou à mão não volta, e a memória que já entrou em outra jornada não é
+  puxada de volta. **(impl.)**
+- **Não têm volta:** a foto e a música tiradas uma a uma (o arquivo da foto sai na hora),
+  a fase e o trecho de GPS apagado sozinho. **(impl.)**
 - Expurgar uma jornada não apaga as memórias dela, como excluí-la nunca apagou. **(impl.)**
 - Texto com caractere que o banco não guarda (NUL) é recusado com 422. **(impl.)**
 

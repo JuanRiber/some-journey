@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.domain.location import Location
 from app.models.journey import Journey, JourneyMemory
 from app.models.memory import Memory, MemoryImage, MemoryMusic
+from app.repositories import trash_repository
 
 # bbox geográfico no formato (min_lng, min_lat, max_lng, max_lat) em WGS84.
 Bbox = tuple[float, float, float, float]
@@ -390,7 +391,14 @@ def soft_delete(db: Session, *, memory: Memory) -> None:
     "ocupando o slot" no índice parcial uq_journey_memories_position_active — e
     um reorder posterior dos pontos restantes colide nesse slot, estourando
     IntegrityError (→ 500) numa jornada que nem tem mais essa memória.
+
+    Memória e vínculo ficam com o MESMO `deleted_at` (um `now()` por
+    transação): é por esse carimbo que "Apagados recentemente" sabe qual
+    vínculo trazer de volta com ela (ver trash_repository). E apagar entra na
+    fila da pessoa antes de marcar qualquer coisa, para nunca correr junto com
+    uma restauração dela (`lock_owner`).
     """
+    trash_repository.lock_owner(db, user_id=memory.user_id)
     memory.deleted_at = func.now()
     db.execute(
         sa_update(JourneyMemory)

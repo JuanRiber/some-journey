@@ -10,6 +10,8 @@ import '../features/photos/polaroid_pile.dart';
 import '../features/phases/phase_widgets.dart';
 import '../features/places/place_domain.dart';
 import '../features/sync/seen.dart';
+import '../features/trash/restore.dart';
+import '../features/trash/trash_domain.dart';
 import '../widgets/photo_viewer.dart';
 
 const _mesesLong = [
@@ -89,8 +91,13 @@ class _MemoryDetailScreenState extends State<MemoryDetailScreen> {
 
   Future<void> _onDelete() async {
     setState(() => _deleting = true);
+    // O aviso com "Desfazer" aparece na tela que fica por baixo: esta sai em
+    // seguida, e o `context` dela não serve para mais nada depois disso. Por
+    // isso o messenger é pego ANTES de apagar (ver features/trash/restore.dart).
+    final avisos = ScaffoldMessenger.of(context);
     try {
       await Api.instance.deleteMemory(widget.memoryId);
+      showDeletedNotice(avisos, kind: TrashKind.memory, id: widget.memoryId);
       if (mounted) Navigator.of(context).pop();
     } on ApiError catch (e) {
       if (!mounted) return;

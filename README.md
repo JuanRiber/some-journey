@@ -41,7 +41,7 @@ some-journey/
 |-- backend/
 |   |-- app/
 |   |   |-- main.py
-|   |   |-- api/routes/        # auth, memories, journeys, tracks, map, profile, life_phases
+|   |   |-- api/routes/        # auth, memories, journeys, tracks, map, profile, life_phases, trash
 |   |   |-- core/              # config, security, rate limit, storage, geohash, email
 |   |   |-- db/                # engine, session, Base
 |   |   |-- dependencies/      # autenticacao atual
@@ -49,9 +49,9 @@ some-journey/
 |   |   |-- repositories/      # acesso a dados
 |   |   |-- schemas/           # contratos Pydantic
 |   |   `-- services/          # regras de negocio (inclui geocoding)
-|   |-- alembic/               # migrations versionadas (0001..0019)
+|   |-- alembic/               # migrations versionadas (0001..0020)
 |   |-- scripts/               # seed_users, reset_password, backfill_geocoding, purge_deleted, strip_photo_metadata, check_database, check_client_parity, with_production_env.sh, start.sh
-|   |-- tests/                 # pytest (599 testes)
+|   |-- tests/                 # pytest (637 testes)
 |   |-- Dockerfile
 |   |-- requirements.txt
 |   `-- requirements-dev.txt
@@ -59,7 +59,7 @@ some-journey/
 |   |-- lib/
 |   |   |-- api.dart           # cliente HTTP da API
 |   |   |-- design/            # tokens do design system
-|   |   |-- features/          # atlas, auth, collection, hero, music, phases, photos, places, profile, signup, sync, tracks
+|   |   |-- features/          # atlas, auth, collection, hero, journeys, music, phases, photos, places, profile, signup, sync, tracks, trash
 |   |   |-- screens/           # telas
 |   |   `-- widgets/           # UI compartilhada (atlas_map, location_picker)
 |   `-- test/
@@ -300,6 +300,7 @@ Todas as rotas exigem Bearer token.
 - `GET /memories/{memory_id}`
 - `PATCH /memories/{memory_id}` — em `life_phase_id`, e so nele, `null` solta a memoria da fase
 - `DELETE /memories/{memory_id}`
+- `POST /memories/{memory_id}/restore` — desfaz a exclusao dentro do prazo; volta inteira e para a jornada de onde saiu
 - `POST /memories/{memory_id}/images` — upload `multipart/form-data`, ate **5 fotos** por memoria
 - `DELETE /memories/{memory_id}/images/{image_id}`
 - `POST /memories/{memory_id}/music` — anexa a cancao que estava tocando (ate **5** por memoria)
@@ -326,6 +327,7 @@ Todas as rotas exigem Bearer token. Ciclo de vida do `status`:
 - `GET /journeys/{journey_id}` — detalhe com pontos ordenados + `route` (LineString; `null` se < 2 pontos)
 - `PATCH /journeys/{journey_id}` — edita titulo, descricao, `mood`, `is_private`, datas e `life_phase_id` (`null` solta da fase)
 - `DELETE /journeys/{journey_id}` — soft delete da jornada
+- `POST /journeys/{journey_id}/restore` — desfaz a exclusao dentro do prazo; volta com os pontos e os percursos (em pausa, se ja houver outra em curso)
 - `POST /journeys/{journey_id}/cover` — define a capa da jornada
 - `DELETE /journeys/{journey_id}/cover` — remove a capa
 - `POST /journeys/{journey_id}/start` — `draft -> active`
@@ -401,6 +403,18 @@ SQL — o cliente nunca baixa memorias para conta-las. Bearer token.
 - `POST /me/avatar` — envia o avatar (Supabase Storage)
 - `DELETE /me/avatar` — remove o avatar
 
+### Apagados recentemente
+
+O que foi apagado e ainda pode voltar: memorias e jornadas dentro do prazo do
+expurgo (30 dias). Bearer token.
+
+- `GET /trash` — memorias e jornadas apagadas na mesma lista, da exclusao mais recente para a mais antiga; paginacao keyset (`?limit=&cursor=`); cada item diz `kind`, `deleted_at` e `purge_at`
+- `POST /memories/{memory_id}/restore` e `POST /journeys/{journey_id}/restore` — trazem de volta; `404` fora do prazo, `200` se ja estava de volta
+
+Foto e musica tiradas uma a uma, fases e trechos de GPS nao tem volta. No app:
+o aviso com "Desfazer" logo depois de apagar, e Configuracoes > Apagados
+recentemente.
+
 ---
 
 ## Status atual
@@ -412,6 +426,7 @@ SQL — o cliente nunca baixa memorias para conta-las. Bearer token.
 - [x] Sessao que se renova sozinha — refresh token com rotacao, no cofre do sistema no celular
 - [x] Rate limit para auth (por conta, por IP e por e-mail), contado no banco
 - [x] Excluir conta (banco e arquivos) e expurgo do que foi apagado ha mais de 30 dias
+- [x] Desfazer a exclusao de memoria e de jornada: aviso logo depois de apagar e lista "Apagados recentemente"
 - [x] Fotos, capas e avatares guardados sem metadados (GPS, aparelho, miniatura)
 - [x] Teto de uso por pessoa nas escritas e nos uploads
 - [x] Telas que abrem com o que ja foi visto, e fotos que sobem depois de a memoria estar salva
@@ -427,10 +442,10 @@ SQL — o cliente nunca baixa memorias para conta-las. Bearer token.
 - [x] Fuso horario (`timezone`) resolvido offline pelas coordenadas, sem chamada de rede extra
 - [x] Perfil agregado (`GET /me/profile`) com passaporte, `@username`, avatar e bio
 - [x] Paginacao keyset em `/memories` e `/journeys`
-- [x] Migracoes versionadas (Alembic, 0001..0019)
+- [x] Migracoes versionadas (Alembic, 0001..0020)
 - [x] Musica da memoria de ponta a ponta — busca no iTunes, ate 5 faixas por memoria e contagem no Perfil
 - [x] Fases da vida de ponta a ponta — criar e editar no app, marcar memorias e jornadas, e reler a timeline e o atlas por fase
-- [x] Testes automatizados — 599 no backend (pytest) e 627 no app (flutter test)
+- [x] Testes automatizados — 637 no backend (pytest) e 839 no app (flutter test)
 - [x] Integracao continua no GitHub Actions (testes, analyze e migrations)
 - [x] Mapa interativo do atlas no app Flutter, consumindo `/map`
 - [ ] Tracking em segundo plano (exige permissao de localizacao em segundo plano)
@@ -511,7 +526,7 @@ seis meses.
 - Um e-mail ja ligado a uma conta Google nao e religado a outra (`409`): e-mail de dominio que troca de dono nao herda as memorias de ninguem.
 - Senhas, tokens e dados sensiveis nao devem ir para logs.
 - A pessoa pode excluir a propria conta: memorias, fotos, jornadas, percursos, fases e tokens saem do banco na hora. Um token de sessao sozinho nao basta — a rota confere o e-mail digitado e a senha atual.
-- O que e apagado "de leve" (`deleted_at`) nao fica para sempre: passados `PURGE_DELETED_AFTER_DAYS` (30) o expurgo apaga linhas e arquivos de vez. Em producao a API roda o expurgo sozinha a cada 6 h; `python -m scripts.purge_deleted --dry-run` mostra o que sairia.
+- O que e apagado "de leve" (`deleted_at`) nao fica para sempre: passados `PURGE_DELETED_AFTER_DAYS` (30) o expurgo apaga linhas e arquivos de vez. Em producao a API roda o expurgo sozinha a cada 6 h; `python -m scripts.purge_deleted --dry-run` mostra o que sairia. Dentro do prazo, memoria e jornada apagadas podem ser restauradas pela propria pessoa (`GET /trash`).
 - Nenhum arquivo fica no Storage sem linha que leve a ele: o caminho entra na fila `pending_file_deletions` na mesma transacao que apaga a linha, e a remocao e tentada de novo ate o Storage confirmar.
 - Entrada que o banco nao guarda (caractere NUL no texto) ou que nao cabe em JSON (`NaN`, `Infinity`) responde 422, nunca 500.
 - Datas de entrada ficam entre os anos 1000 e 2999: fora disso, a leitura de volta quebrava a conta inteira.

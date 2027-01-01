@@ -65,6 +65,24 @@ grátis do Render não tem cron), e é idempotente. Fora de produção não roda
 arquivos passam por uma fila (`pending_file_deletions`), escrita na mesma transação das
 linhas, porque banco e Storage não cabem numa transação só.
 
+## Restaurar reconhece pelo carimbo o que saiu junto
+**Decisão.** Apagar uma memória ou uma jornada carimba a linha e os vínculos ativos dela (na
+jornada, também os trechos de GPS) na **mesma transação**, com o mesmo `deleted_at`.
+Restaurar traz de volta a linha e o que tem **exatamente** aquele carimbo. Um vínculo só
+vive com os dois lados vivos: quando um lado volta e o outro continua apagado, o vínculo
+recebe o carimbo do lado que falta e volta com ele. Não há coluna nova.
+**Motivo.** O que a pessoa desfez à mão antes de apagar — desvinculou a memória, apagou um
+trecho — tem outro carimbo, e não pode voltar de carona. Uma coluna "apagado por" faria o
+mesmo só para o que fosse apagado depois dela; o carimbo já estava em tudo o que está no
+banco. E recarimbar o vínculo é o que faz a ordem das voltas não importar.
+**Consequência.** `trash_repository` é o único lugar que lê linha com `deleted_at`
+preenchido. Apagar e restaurar, da mesma pessoa, passam um de cada vez (trava consultiva por
+usuário, presa à transação): a sessão não faz autoflush, e sem a fila uma exclusão poderia
+carimbar os vínculos que uma volta simultânea acabou de reviver. O expurgo trava as linhas
+vencidas antes de ler os caminhos das fotos — sem isso, uma volta no último instante do
+prazo devolveria a memória com as fotos já na fila de remoção. Dois índices parciais
+(`ix_memories_user_deleted`, `ix_journeys_user_deleted`) servem a lista.
+
 ## Metadados da foto saem no servidor, sem recodificar
 **Decisão.** Toda imagem passa por `images.prepare` antes de ir para o Storage: o tipo é
 detectado pelos bytes e os metadados são retirados percorrendo a estrutura do arquivo

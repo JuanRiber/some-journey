@@ -45,7 +45,8 @@ from app.api.routes.life_phase import (
     fase_do_corpo_inexistente,
     fase_do_filtro_inexistente,
 )
-from app.services import memory_service
+from app.api.routes.trash import restore_conflict
+from app.services import memory_service, trash_service
 from app.services.life_phase_service import PhaseNotFoundError
 from app.services.memory_service import (
     DuplicateMusicError,
@@ -56,6 +57,7 @@ from app.services.memory_service import (
     TooManyImagesError,
     TooManyTracksError,
 )
+from app.services.trash_service import RestoreConflictError
 
 router = APIRouter(
     prefix="/memories", tags=["memories"],
@@ -196,6 +198,29 @@ def delete_memory(
         memory_service.delete(db, user_id=current_user.id, memory_id=memory_id)
     except MemoryNotFoundError:
         raise _not_found
+
+
+@router.post("/{memory_id}/restore", response_model=MemoryRead)
+def restore_memory(
+    memory_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MemoryRead:
+    """Desfaz a exclusão: a memória volta inteira (texto, fotos, músicas) e
+    para a jornada de onde saiu. Vale enquanto ela aparece em `GET /trash`.
+
+    404 para a que não existe, é de outra pessoa ou passou do prazo. Restaurar
+    a que já está viva devolve 200 com ela — repetir o pedido não é erro. 409
+    se outra alteração ocupou, no mesmo instante, o lugar dela no rastro.
+    """
+    try:
+        return trash_service.restore_memory(
+            db, user_id=current_user.id, memory_id=memory_id
+        )
+    except MemoryNotFoundError:
+        raise _not_found
+    except RestoreConflictError:
+        raise restore_conflict()
 
 
 @router.post(

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.models.journey import Journey, JourneyMemory
 from app.models.memory import Memory, MemoryImage
 from app.models.track import JourneyTrack
+from app.repositories import trash_repository
 
 
 def create_journey(
@@ -412,6 +413,13 @@ def soft_delete(db: Session, *, journey: Journey) -> None:
     # (índice único parcial uq_journey_memories_memory_active) — não entraria em
     # outra jornada (409) e sumiria dos pontos soltos do mapa, embora a jornada
     # já não exista. Excluir a jornada não apaga as memórias, só os vínculos.
+    #
+    # Jornada, vínculos e trechos ficam com o MESMO `deleted_at` (um `now()` por
+    # transação): é por esse carimbo que "Apagados recentemente" sabe o que
+    # trazer de volta com ela (ver trash_repository). E apagar entra na fila da
+    # pessoa antes de marcar qualquer coisa, para nunca correr junto com uma
+    # restauração dela (`lock_owner`).
+    trash_repository.lock_owner(db, user_id=journey.user_id)
     journey.deleted_at = func.now()
     db.execute(
         update(JourneyMemory)

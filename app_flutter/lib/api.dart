@@ -19,6 +19,7 @@ import 'features/photos/photo_uploads.dart';
 import 'features/profile/profile_models.dart';
 import 'features/sync/seen.dart';
 import 'features/tracks/track_outbox.dart';
+import 'features/trash/trash_domain.dart';
 import 'models.dart';
 
 const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'http://127.0.0.1:8000');
@@ -162,6 +163,16 @@ class Api {
   void _mudou(String path) {
     if (!path.startsWith('/auth/')) changes.value++;
   }
+
+  /// Avisa que algo apagado VOLTOU — uma memória ou uma jornada restaurada.
+  ///
+  /// Restaurar é uma escrita, e [changes] já muda com ela. Este aviso existe
+  /// para a tela da jornada, que de propósito NÃO escuta [changes]: com o
+  /// gravador ligado há uma escrita a cada lote de GPS, e ela releria a página
+  /// inteira a cada vinte segundos. Só que o "Desfazer" de uma memória apagada
+  /// acontece justamente com essa tela por baixo — sem isto a parada voltaria
+  /// para o servidor e não para o roteiro que a pessoa está olhando.
+  final ValueNotifier<int> restores = ValueNotifier<int>(0);
 
   /// Identifica a sessão atual sem expor o token: dois valores iguais são a
   /// mesma sessão. É o que deixa um cache de tela saber se ainda é da pessoa
@@ -910,6 +921,40 @@ class Api {
       _viuJornada(JourneyDetail.fromJson(await _request(
           'PATCH', '/journeys/$id/points/reorder',
           body: {'memory_ids': memoryIds}, authed: true)));
+
+  // ---- Apagados recentemente ----
+  /// Uma página do que foi apagado e ainda pode voltar, do mais recente para o
+  /// mais antigo. Memórias e jornadas vêm na MESMA lista: é como a pessoa
+  /// procura ("apaguei ontem"), e não por tipo.
+  Future<Page<TrashItem>> listTrash({int? limit, String? cursor}) async {
+    final pagina = await _page<TrashItem?>('/trash', TrashItem.tryParse,
+        limit: limit, cursor: cursor);
+    // O que este app não sabe restaurar fica de fora (ver TrashItem.tryParse);
+    // o cursor segue valendo, porque é do servidor, não da lista filtrada.
+    return Page(pagina.items.whereType<TrashItem>().toList(), pagina.nextCursor);
+  }
+
+  /// Traz de volta uma memória apagada: o texto, as fotos, as músicas e o
+  /// lugar que ela tinha na jornada. 404 = não existe mais, não é da pessoa ou
+  /// o prazo terminou (o servidor não diz qual, de propósito).
+  Future<Memory> restoreMemory(String id) async {
+    final memoria = _viu(Memory.fromJson(
+        await _request('POST', '/memories/$id/restore', authed: true)));
+    restores.value++;
+    return memoria;
+  }
+
+  /// Traz de volta uma jornada apagada, com os pontos e os percursos. A
+  /// resposta diz em que estado ela VOLTOU — a que estava em curso volta em
+  /// pausa quando outra já está em curso.
+  Future<Journey> restoreJourney(String id) async {
+    final jornada = Journey.fromJson(
+        await _request('POST', '/journeys/$id/restore', authed: true));
+    // A estante já pode abri-la com título e capa no lugar.
+    capitulosVistos[jornada.id] = jornada;
+    restores.value++;
+    return jornada;
+  }
 
   // ---- Mapa ----
   /// O atlas inteiro ou, com [phaseId], a lente de uma fase: pins soltos

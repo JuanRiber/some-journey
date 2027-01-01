@@ -1,7 +1,7 @@
 # Modelagem
 
 Modelagem **atual** do domínio (PostgreSQL + PostGIS). IDs são `UUID` gerados pelo banco;
-timestamps são `TIMESTAMPTZ`. Gerida por migrations Alembic (`0001`..`0019`, ver
+timestamps são `TIMESTAMPTZ`. Gerida por migrations Alembic (`0001`..`0020`, ver
 [`04-decisoes-tecnicas.md`](04-decisoes-tecnicas.md)).
 
 ## Diagrama
@@ -75,7 +75,8 @@ Campos do **lugar** (migração `0009`, todos nullable — ver [`10-localizacao.
 
 > A API fala `latitude`/`longitude`; a conversão para/de `POINT` acontece no backend.
 > Índice espacial GiST em `location`; índices parciais por usuário ativo e para a
-> paginação keyset (migração `0008`).
+> paginação keyset (migração `0008`). As apagadas têm o seu, também parcial
+> (`ix_memories_user_deleted`, migração `0020`): é ele que serve "Apagados recentemente".
 
 Memória é um **ponto geográfico com significado**. Existe sozinha ou conectada a uma jornada.
 
@@ -130,7 +131,8 @@ Memória é um **ponto geográfico com significado**. Existe sozinha ou conectad
 | created_at / updated_at | timestamptz | |
 | deleted_at | timestamptz \| null | soft delete |
 
-> Índice único parcial garante **uma jornada `active` por usuário**.
+> Índice único parcial garante **uma jornada `active` por usuário**. As apagadas têm um
+> índice parcial próprio (`ix_journeys_user_deleted`, migração `0020`).
 
 Jornada é uma **trajetória** formada por pontos/memórias em sequência.
 

@@ -35,8 +35,10 @@ from app.api.routes.life_phase import (
     fase_do_corpo_inexistente,
     fase_do_filtro_inexistente,
 )
+from app.api.routes.trash import restore_conflict
 from app.schemas.memory import MemoryRead
-from app.services import journey_service, memory_service
+from app.services import journey_service, memory_service, trash_service
+from app.services.trash_service import RestoreConflictError
 from app.services.life_phase_service import PhaseNotFoundError
 from app.services.journey_service import (
     ActiveJourneyExistsError,
@@ -410,3 +412,27 @@ def delete_journey(
         journey_service.delete(db, user_id=current_user.id, journey_id=journey_id)
     except JourneyNotFoundError:
         raise _not_found
+
+
+@router.post("/{journey_id}/restore", response_model=JourneyRead)
+def restore_journey(
+    journey_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> JourneyRead:
+    """Desfaz a exclusão: a jornada volta com as paradas e os percursos que
+    saíram com ela. Vale enquanto ela aparece em `GET /trash`.
+
+    Se estava em curso e outra jornada começou depois, volta em pausa. 404 para
+    a que não existe, é de outra pessoa ou passou do prazo; restaurar a que já
+    está viva devolve 200 com ela. 409 se outra alteração disputou a vaga no
+    mesmo instante.
+    """
+    try:
+        return trash_service.restore_journey(
+            db, user_id=current_user.id, journey_id=journey_id
+        )
+    except JourneyNotFoundError:
+        raise _not_found
+    except RestoreConflictError:
+        raise restore_conflict()

@@ -38,6 +38,15 @@ class Journey(Base):
             sql_text("id DESC"),
             postgresql_where=sql_text("deleted_at IS NULL"),
         ),
+        # O espelho: parcial nas jornadas APAGADAS, para "Apagados
+        # recentemente" (GET /trash) — ver o irmão em models/memory.py.
+        Index(
+            "ix_journeys_user_deleted",
+            "user_id",
+            "deleted_at",
+            "id",
+            postgresql_where=sql_text("deleted_at IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

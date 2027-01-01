@@ -179,6 +179,16 @@ def _cutoff(days: int) -> datetime:
     return datetime.now(UTC) - timedelta(days=days)
 
 
+def retention_cutoff() -> datetime:
+    """O instante que separa o que ainda tem volta do que já é do expurgo.
+
+    Apagado DEPOIS dele: aparece em "Apagados recentemente" e pode ser
+    restaurado (app/services/trash_service.py). Apagado ANTES: a próxima
+    passada leva. Os dois lados leem daqui para nunca discordarem do prazo.
+    """
+    return _cutoff(settings.PURGE_DELETED_AFTER_DAYS)
+
+
 def preview(db: Session, *, older_than_days: int | None = None) -> PurgeReport:
     """O que `purge_expired` apagaria agora, sem apagar nada."""
     corte = _cutoff(older_than_days or settings.PURGE_DELETED_AFTER_DAYS)
@@ -221,9 +231,19 @@ def preview(db: Session, *, older_than_days: int | None = None) -> PurgeReport:
 def purge_expired(db: Session, *, older_than_days: int | None = None) -> PurgeReport:
     """Apaga de vez o que está apagado "de leve" há mais que o prazo.
 
-    A ordem importa só num ponto: os caminhos das fotos são lidos ANTES de as
-    memórias saírem, porque o cascade leva as linhas de foto junto e o caminho
-    iria com elas. Tudo o que é banco vai num commit; os arquivos, depois.
+    A ordem importa em dois pontos.
+
+    As memórias e jornadas vencidas são TRAVADAS antes de qualquer leitura.
+    Enquanto apagado não tinha volta, bastava ler e apagar; agora uma
+    restauração pode chegar no meio (trash_service), e sem a trava a memória
+    sobreviveria ao DELETE — já não estaria apagada — com as fotos na fila de
+    exclusão. Com a trava, quem restaura nesse instante espera o expurgo e
+    encontra a linha já expurgada (404); e se a restauração chegou primeiro, é
+    o expurgo que espera, relê e deixa a linha em paz.
+
+    E os caminhos das fotos são lidos ANTES de as memórias saírem, porque o
+    cascade leva as linhas de foto junto e o caminho iria com elas. Tudo o que
+    é banco vai num commit; os arquivos, depois.
 
     Idempotente: rodar duas vezes seguidas, ou em dois processos ao mesmo
     tempo, apaga as mesmas linhas uma vez só.
@@ -232,6 +252,18 @@ def purge_expired(db: Session, *, older_than_days: int | None = None) -> PurgeRe
 
     def apagar(model, *condicoes) -> int:
         return db.execute(delete(model).where(*condicoes)).rowcount
+
+    # Trava o que vai sair. Nenhuma linha volta a ficar vencida depois daqui (o
+    # corte é fixo e só uma restauração tira linha do conjunto — e ela espera),
+    # então as consultas abaixo, pelo mesmo corte, veem exatamente o que foi
+    # travado. Em ordem de id: duas passadas simultâneas travam na mesma ordem.
+    for model in (Memory, Journey):
+        db.execute(
+            select(model.id)
+            .where(model.deleted_at < corte)
+            .order_by(model.id)
+            .with_for_update()
+        ).all()
 
     # Fotos: as de memórias que vão sair, e as removidas uma a uma há muito.
     memorias_vencidas = select(Memory.id).where(Memory.deleted_at < corte)

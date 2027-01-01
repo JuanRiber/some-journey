@@ -298,7 +298,31 @@ versão maior aprovaria código que não roda na máquina de quem escreve.
 
 ---
 
-## 15. Regras que já moram em outro documento
+## 15. Teste de tela monta com o tema do app
+
+**Onde.** `app_flutter/lib/design/theme.dart`: `buildSjTheme(sjLight)` (ou
+`sjDark`). Uso em `app_flutter/test/undo_notice_test.dart` e
+`app_flutter/test/trash_screen_test.dart`:
+`MaterialApp(theme: buildSjTheme(sjLight), home: ...)`.
+
+**Por quê.** O tema não é só cor: ele dá **tamanho** aos widgets do Material. O
+`elevatedButtonTheme` pede `minimumSize: Size.fromHeight(48)` — largura
+infinita —, o que só funciona onde alguém limita a largura. Um `MaterialApp` sem
+`theme:` monta a tela com o tema padrão do Material, e o teste passa a afirmar
+coisas sobre uma tela que ninguém vê.
+
+**Se errar.** Foi assim que a confirmação de "Apagar memória" aparecia sem
+botões no build de release: um `ElevatedButton` ao lado de um `TextButton`,
+dentro de uma `Row`, recebia largura infinita. Em debug isso é exceção de layout
+("BoxConstraints forces an infinite width"); em release os botões só não são
+desenhados — e nenhum teste ficava vermelho, porque nenhum montava aquela tela
+com o tema. A combinação estava no código desde julho de 2026 e só apareceu em
+janeiro de 2027, numa conferência no navegador. Widget solto pode seguir sem
+tema; teste de **tela**, não.
+
+---
+
+## 16. Regras que já moram em outro documento
 
 Não estão repetidas aqui porque o lugar delas é onde a decisão foi tomada — mas
 são da mesma família e mordem do mesmo jeito:

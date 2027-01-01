@@ -1228,6 +1228,9 @@ estante foram refeitas; atlas, timeline e perfil ficam para as próximas rodadas
 ### O que mudou além do desenho
 - O app passa a pedir `GET /journeys/{id}/memories` ao abrir uma jornada — a rota já existia
   e ninguém chamava. É o quarto pedido, e sai junto com os outros três. **A API não mudou.**
+  A rota saiu de `KNOWN_GAPS` (`scripts/check_client_parity.py`): a lista a dava como
+  redundante porque `points` já trazia as memórias da jornada, mas `points` não traz foto nem
+  texto — e é exatamente isso que o roteiro ilustrado precisava dela.
 - O estado da jornada tem um nome só: a abertura dizia "Ativa" e "Pausada", a estante "Em
   curso" e "Em pausa". Ficou o da estante.
 - Período dentro do mesmo ano escreve o ano uma vez ("fevereiro — julho de 2019"). O

@@ -221,19 +221,31 @@ class _MemoryDetailScreenState extends State<MemoryDetailScreen> {
                                           fontSize: 15,
                                           fontWeight: FontWeight.w600)),
                                   const SizedBox(height: 14),
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
+                                  // Wrap, e não Row: com letra grande ou
+                                  // tela estreita os dois não cabem lado a
+                                  // lado, e o segundo desce em vez de vazar.
+                                  Wrap(
+                                    alignment: WrapAlignment.center,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    spacing: 18,
+                                    runSpacing: 6,
                                     children: [
                                       ElevatedButton(
                                         style: ElevatedButton.styleFrom(
                                             backgroundColor: s.danger,
+                                            // O tema pede largura cheia
+                                            // (Size.fromHeight). Ao lado de
+                                            // outro botão isso era largura
+                                            // infinita: ele não era desenhado,
+                                            // e a pergunta ficava sem ter onde
+                                            // responder.
+                                            minimumSize: const Size(64, 44),
                                             padding: const EdgeInsets.symmetric(
                                                 horizontal: 22, vertical: 11)),
                                         onPressed: _deleting ? null : _onDelete,
                                         child: Text(_deleting ? 'APAGANDO...' : 'SIM, APAGAR',
                                             style: const TextStyle(fontSize: 12)),
                                       ),
-                                      const SizedBox(width: 18),
                                       TextButton(
                                         onPressed: _deleting
                                             ? null

@@ -74,11 +74,18 @@ recebe o carimbo do lado que falta e volta com ele. Não há coluna nova.
 **Motivo.** O que a pessoa desfez à mão antes de apagar — desvinculou a memória, apagou um
 trecho — tem outro carimbo, e não pode voltar de carona. Uma coluna "apagado por" faria o
 mesmo só para o que fosse apagado depois dela; o carimbo já estava em tudo o que está no
-banco. E recarimbar o vínculo é o que faz a ordem das voltas não importar.
-**Consequência.** `trash_repository` é o único lugar que lê linha com `deleted_at`
-preenchido. Apagar e restaurar, da mesma pessoa, passam um de cada vez (trava consultiva por
-usuário, presa à transação): a sessão não faz autoflush, e sem a fila uma exclusão poderia
-carimbar os vínculos que uma volta simultânea acabou de reviver. O expurgo trava as linhas
+banco. E recarimbar o vínculo é o que faz não importar quem volta primeiro, a memória ou
+a jornada dela. Entre **duas jornadas** que esperam pela mesma memória a ordem importa, e
+não há como não importar: a memória mora em uma só, e fica com a que voltar primeiro.
+**Consequência.** `trash_repository` é onde se lê linha com `deleted_at` preenchido para
+listar e para trazer de volta (o expurgo é a outra leitura: a que leva de vez). Apagar e
+restaurar, da mesma pessoa, passam um de cada vez (trava consultiva por usuário, presa à
+transação): a sessão não faz autoflush, e sem a fila uma exclusão poderia carimbar os
+vínculos que uma volta simultânea acabou de reviver. **Quem esperou a fila relê depois
+dela** antes de gravar: duas exclusões iguais, uma por cima da outra, trocavam o carimbo da
+linha e deixavam para trás os vínculos com o carimbo antigo — a jornada voltava vazia. A
+releitura depende de cada comando ver o que já foi gravado (READ COMMITTED, o padrão do
+Postgres); um teste confere o nível de isolamento da app. O expurgo trava as linhas
 vencidas antes de ler os caminhos das fotos — sem isso, uma volta no último instante do
 prazo devolveria a memória com as fotos já na fila de remoção. Dois índices parciais
 (`ix_memories_user_deleted`, `ix_journeys_user_deleted`) servem a lista.

@@ -143,7 +143,11 @@ def _revive_memory(db: Session, *, user_id: uuid.UUID, memory: Memory) -> None:
     Sem commit (quem chama comita tudo junto). Para cada vínculo que saiu com a
     memória:
 
-    - a jornada também está apagada → o vínculo passa a esperar por ELA;
+    - a jornada também está apagada → o vínculo passa a esperar por ELA, com
+      o lugar que tinha — ou com o fim do rastro, se esse lugar já é de uma
+      parada que estava lá quando a jornada saiu. É a mesma regra de baixo,
+      aplicada já: assim o rastro termina igual, volte primeiro a memória ou
+      a jornada;
     - a jornada está viva → a parada volta, no lugar que tinha no rastro se ele
       ainda estiver vago. Desfazer na hora não pode reordenar a jornada nem
       mudar o traço no mapa. Se o lugar foi ocupado (o rastro foi reordenado
@@ -163,8 +167,18 @@ def _revive_memory(db: Session, *, user_id: uuid.UUID, memory: Memory) -> None:
         db, user_id=user_id, memory_id=memory.id, stamp=carimbo
     ):
         if vinculo.journey_deleted_at is not None:
+            prometidas = trash_repository.positions_waiting_for_journey(
+                db, journey_id=vinculo.journey_id, stamp=vinculo.journey_deleted_at
+            )
             trash_repository.restamp_link(
-                db, link_id=vinculo.id, stamp=vinculo.journey_deleted_at
+                db,
+                link_id=vinculo.id,
+                stamp=vinculo.journey_deleted_at,
+                position=(
+                    vinculo.position
+                    if vinculo.position not in prometidas
+                    else max(prometidas) + 1
+                ),
             )
             continue
         if em_jornada:
@@ -221,7 +235,10 @@ def _revive_journey(db: Session, *, user_id: uuid.UUID, journey: Journey) -> Non
 
     **Paradas.** Cada vínculo que saiu com a jornada:
 
-    - a memória está apagada → o vínculo passa a esperar por ELA;
+    - a memória está apagada → o vínculo passa a esperar por ELA. A não ser
+      que ela já tenha o vínculo DELA esperando (o que saiu com ela, da
+      jornada em que estava quando foi apagada): aí este, mais antigo, não
+      entra na disputa — é para aquela jornada que a memória volta;
     - a memória entrou em outra jornada nesse meio-tempo → fica onde está;
     - senão volta, NA POSIÇÃO QUE TINHA — mesmo que sobre um buraco no meio
       (é o lugar de uma memória ainda apagada, que assim pode voltar para ele).
@@ -243,9 +260,13 @@ def _revive_journey(db: Session, *, user_id: uuid.UUID, journey: Journey) -> Non
         db, user_id=user_id, journey_id=journey.id, stamp=carimbo
     ):
         if vinculo.memory_deleted_at is not None:
-            trash_repository.restamp_link(
-                db, link_id=vinculo.id, stamp=vinculo.memory_deleted_at
-            )
+            if not vinculo.memory_has_own_link:
+                trash_repository.restamp_link(
+                    db,
+                    link_id=vinculo.id,
+                    stamp=vinculo.memory_deleted_at,
+                    position=vinculo.position,
+                )
             continue
         if vinculo.memory_placed or vinculo.memory_id in de_volta:
             continue

@@ -290,7 +290,10 @@ def delete(db: Session, *, user_id: uuid.UUID, memory_id: uuid.UUID) -> None:
     memory = memory_repository.get_by_id(db, user_id=user_id, memory_id=memory_id)
     if memory is None:
         raise MemoryNotFoundError()
-    memory_repository.soft_delete(db, memory=memory)
+    # False: outro DELETE igual apagou primeiro, enquanto este esperava a vez.
+    # A resposta é a de quem chegou depois.
+    if not memory_repository.soft_delete(db, memory=memory):
+        raise MemoryNotFoundError()
 
 
 def add_image(

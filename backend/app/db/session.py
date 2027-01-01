@@ -11,6 +11,10 @@ from app.core.config import settings
 # evitando erros quando o banco fechou uma conexão ociosa.
 # O tamanho do pool vem da configuração (DB_POOL_SIZE / DB_MAX_OVERFLOW): em
 # produção o banco fica atrás de um pooler com poucas vagas.
+# O nível de isolamento é o padrão do Postgres (READ COMMITTED), e não é
+# detalhe: apagar e restaurar esperam numa fila e releem depois dela (ver
+# `trash_repository.lock_owner`). Com REPEATABLE READ essa releitura mostraria
+# o banco de antes da espera.
 engine = create_engine(
     settings.DATABASE_URL,
     pool_pre_ping=True,

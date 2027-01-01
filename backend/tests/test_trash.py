@@ -13,13 +13,15 @@ e a volta não existia: só mexendo no banco. Estes testes prendem a volta:
   acabou de voltar.
 """
 
+import threading
+import time
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import event, select, text
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core import storage
@@ -29,7 +31,7 @@ from app.models.journey import Journey, JourneyMemory
 from app.models.memory import Memory, MemoryImage
 from app.models.track import JourneyTrack
 from app.models.user import User
-from app.repositories import trash_repository
+from app.repositories import journey_repository, memory_repository, trash_repository
 from app.services import purge_service, trash_service
 
 _PONTO = {"latitude": -3.7, "longitude": -38.5, "recorded_at": "2026-05-01T12:00:00Z"}
@@ -497,6 +499,48 @@ def test_memoria_restaurada_antes_da_jornada_entra_nela_quando_a_jornada_volta(
     assert _soltas(client, h) == set()
 
 
+def test_apagar_e_restaurar_de_novo_continua_trazendo_tudo(client, auth_headers):
+    """A segunda exclusão é uma exclusão nova, com carimbo novo: o que voltou
+    sai de novo junto, e volta de novo junto."""
+    h = auth_headers()
+    a, b = _memoria(client, h), _memoria(client, h)
+    jid = _jornada(client, h, start=True)
+    _por_no_rastro(client, h, jid, a, b)
+    client.post(f"/journeys/{jid}/tracks/start", headers=h, json={"source": "gps_live"})
+
+    for recurso, alvo in (("memories", a), ("journeys", jid)) * 2:
+        assert client.delete(f"/{recurso}/{alvo}", headers=h).status_code == 204
+        assert client.post(f"/{recurso}/{alvo}/restore", headers=h).status_code == 200
+
+    assert _rastro(client, h, jid) == [(a, 1), (b, 2)]
+    assert len(client.get(f"/journeys/{jid}/tracks", headers=h).json()) == 1
+
+
+def test_memoria_volta_para_a_jornada_de_onde_saiu_e_nao_para_uma_anterior(
+    client, auth_headers
+):
+    """A memória passou por duas jornadas. O vínculo ANTIGO, de uma jornada
+    restaurada enquanto a memória estava apagada, não disputa com o vínculo que
+    saiu com ela: a memória volta para onde estava quando foi apagada."""
+    h = auth_headers()
+    a = _memoria(client, h)
+    primeira = _jornada(client, h, title="Primeira")
+    _por_no_rastro(client, h, primeira, a)
+    client.delete(f"/journeys/{primeira}", headers=h)
+    segunda = _jornada(client, h, title="Segunda")
+    _por_no_rastro(client, h, segunda, a)
+    client.delete(f"/journeys/{segunda}", headers=h)
+    client.post(f"/journeys/{primeira}/restore", headers=h)
+    assert _rastro(client, h, primeira) == [(a, 1)]
+    client.delete(f"/memories/{a}", headers=h)  # apagada ESTANDO na primeira
+    client.post(f"/journeys/{segunda}/restore", headers=h)
+
+    assert client.post(f"/memories/{a}/restore", headers=h).status_code == 200
+
+    assert _rastro(client, h, primeira) == [(a, 1)]
+    assert _rastro(client, h, segunda) == []
+
+
 # --- restaurar uma jornada --------------------------------------------------
 
 
@@ -587,6 +631,44 @@ def test_trecho_apagado_a_mao_antes_da_jornada_nao_volta(client, auth_headers):
     assert client.get(f"/journeys/{jid}/tracks", headers=h).json() == []
 
 
+def test_trecho_aberto_nao_volta_terminando_antes_de_comecar(client, auth_headers):
+    """O relógio do aparelho pode estar adiantado: o trecho diz que começou
+    DEPOIS do instante em que o servidor marcou a exclusão. Fechado com esse
+    instante, ele terminaria antes de começar."""
+    h = auth_headers()
+    jid = _jornada(client, h, start=True)
+    adiantado = (datetime.now(UTC) + timedelta(minutes=10)).isoformat()
+    aberto = client.post(
+        f"/journeys/{jid}/tracks/start",
+        headers=h,
+        json={"source": "gps_live", "started_at": adiantado},
+    )
+    assert aberto.status_code < 300, aberto.text
+    client.delete(f"/journeys/{jid}", headers=h)
+
+    client.post(f"/journeys/{jid}/restore", headers=h)
+
+    (trecho,) = client.get(f"/journeys/{jid}/tracks", headers=h).json()
+    assert trecho["is_active"] is False
+    assert _instante(trecho["ended_at"]) >= _instante(trecho["started_at"])
+
+
+def test_parada_tirada_a_mao_nao_volta_com_a_jornada(client, auth_headers):
+    """O outro lado de "tirou a parada, tomou uma decisão": quem tirou a parada
+    do rastro e depois apagou a jornada recebe a jornada de volta SEM ela."""
+    h = auth_headers()
+    a, b = _memoria(client, h), _memoria(client, h)
+    jid = _jornada(client, h, start=True)
+    _por_no_rastro(client, h, jid, a, b)
+    client.delete(f"/journeys/{jid}/points/{a}", headers=h)
+    client.delete(f"/journeys/{jid}", headers=h)
+
+    assert client.post(f"/journeys/{jid}/restore", headers=h).status_code == 200
+
+    assert [m for m, _ in _rastro(client, h, jid)] == [b]
+    assert a in _soltas(client, h)
+
+
 def test_memoria_apagada_depois_da_jornada_fica_de_fora_e_volta_ao_seu_lugar(
     client, auth_headers
 ):
@@ -625,10 +707,15 @@ def test_memoria_que_entrou_em_outra_jornada_nao_e_puxada_de_volta(client, auth_
     assert _rastro(client, h, outra) == [(a, 1)]
 
 
-def test_posicoes_repetidas_na_volta_da_jornada_nao_viram_500(client, auth_headers):
-    """O caminho em que duas paradas chegam com a mesma posição: a memória saiu,
-    o rastro foi reordenado por cima do lugar dela, a jornada saiu, a memória
-    voltou (ficou esperando a jornada) e então a jornada volta."""
+@pytest.mark.parametrize("ordem", [("memories", "journeys"), ("journeys", "memories")])
+def test_lugar_tomado_antes_de_a_jornada_sair_vale_nas_duas_ordens(
+    client, auth_headers, ordem
+):
+    """A memória saiu, o rastro foi reordenado por cima do lugar dela, e então
+    a jornada saiu: são duas paradas querendo a mesma posição. Quem estava no
+    rastro quando a jornada foi apagada fica onde estava; a que tinha saído
+    antes vai para o fim — restaure a pessoa a memória primeiro (ela fica
+    esperando a jornada) ou a jornada primeiro. E nunca vira 500."""
     h = auth_headers()
     a, b = _memoria(client, h), _memoria(client, h)
     jid = _jornada(client, h, start=True)
@@ -636,14 +723,40 @@ def test_posicoes_repetidas_na_volta_da_jornada_nao_viram_500(client, auth_heade
     client.delete(f"/memories/{a}", headers=h)
     client.patch(f"/journeys/{jid}/points/reorder", headers=h, json={"memory_ids": [b]})
     client.delete(f"/journeys/{jid}", headers=h)
-    client.post(f"/memories/{a}/restore", headers=h)
+    alvos = {"memories": a, "journeys": jid}
 
-    r = client.post(f"/journeys/{jid}/restore", headers=h)
+    respostas = [
+        client.post(f"/{recurso}/{alvos[recurso]}/restore", headers=h)
+        for recurso in ordem
+    ]
 
-    assert r.status_code == 200, r.text
-    rastro = _rastro(client, h, jid)
-    assert {m for m, _ in rastro} == {a, b}
-    assert sorted(p for _, p in rastro) == [1, 2]
+    assert [r.status_code for r in respostas] == [200, 200]
+    assert _rastro(client, h, jid) == [(b, 1), (a, 2)]
+
+
+@pytest.mark.parametrize("ordem", [("antiga", "nova"), ("nova", "antiga")])
+def test_entre_duas_jornadas_apagadas_fica_com_a_memoria_a_que_voltar_primeiro(
+    client, auth_headers, ordem
+):
+    """A memória passou pelas duas, e as duas foram apagadas com ela viva: são
+    dois vínculos esperando, um em cada jornada, e ela só mora em uma. Não há
+    como saber qual a pessoa prefere — fica com a memória a que voltar
+    primeiro, e a outra volta sem ela."""
+    h = auth_headers()
+    a = _memoria(client, h)
+    jornadas = {}
+    for nome in ("antiga", "nova"):
+        jornadas[nome] = _jornada(client, h, title=nome)
+        _por_no_rastro(client, h, jornadas[nome], a)
+        client.delete(f"/journeys/{jornadas[nome]}", headers=h)
+
+    for nome in ordem:
+        r = client.post(f"/journeys/{jornadas[nome]}/restore", headers=h)
+        assert r.status_code == 200, r.text
+
+    primeira, segunda = (jornadas[nome] for nome in ordem)
+    assert _rastro(client, h, primeira) == [(a, 1)]
+    assert _rastro(client, h, segunda) == []
 
 
 def test_restaurar_jornada_alheia_inexistente_ou_fora_do_prazo_e_o_mesmo_404(
@@ -765,23 +878,103 @@ def test_a_fila_e_de_cada_pessoa(client, auth_headers, db_session, monkeypatch):
     assert visto == {"ana": "ocupada", "bia": "livre"}
 
 
-def test_corrida_que_o_banco_recusa_vira_409_em_portugues(
+@pytest.mark.parametrize("recurso", ["memories", "journeys"])
+def test_apagar_de_novo_por_cima_nao_troca_o_carimbo(
+    client, auth_headers, db_session, monkeypatch, recurso
+):
+    """Dois DELETEs da mesma coisa correndo juntos — toque duplo, dois
+    aparelhos, pedidos que se acumularam enquanto o servidor acordava. O
+    segundo já leu a linha VIVA quando o primeiro termina. Se carimbar de novo,
+    a jornada fica com um instante e as paradas e os trechos com outro:
+    restaurar traz a jornada vazia, e o resto fica esperando um carimbo que
+    ninguém mais tem, até o expurgo levar. Quem esperou na fila decide de novo
+    DEPOIS dela: encontra a linha já apagada e responde como responderia se
+    tivesse chegado depois."""
+    h = auth_headers()
+    a = _memoria(client, h)
+    jid = _jornada(client, h, start=True)
+    _por_no_rastro(client, h, jid, a)
+    client.post(f"/journeys/{jid}/tracks/start", headers=h, json={"source": "gps_live"})
+    repositorio, modelo, nome, alvo = (
+        (memory_repository, Memory, "memory", a)
+        if recurso == "memories"
+        else (journey_repository, Journey, "journey", jid)
+    )
+    apagar = repositorio.soft_delete
+
+    def apagar_depois_de_outro_igual(db, **k):
+        # O outro pedido passa inteiro entre a leitura deste e a vez dele.
+        with Session(db_session.get_bind()) as outra:
+            apagar(outra, **{nome: outra.get(modelo, uuid.UUID(alvo))})
+        return apagar(db, **k)
+
+    with monkeypatch.context() as so_aqui:
+        so_aqui.setattr(repositorio, "soft_delete", apagar_depois_de_outro_igual)
+        segundo = client.delete(f"/{recurso}/{alvo}", headers=h)
+
+    assert client.post(f"/{recurso}/{alvo}/restore", headers=h).status_code == 200
+    assert _rastro(client, h, jid) == [(a, 1)]
+    assert len(client.get(f"/journeys/{jid}/tracks", headers=h).json()) == 1
+    assert segundo.status_code == 404
+
+
+def test_a_fila_supoe_que_cada_comando_ve_o_que_ja_foi_gravado():
+    """Quem espera a fila decide relendo DEPOIS dela, e só enxerga o que o da
+    frente gravou porque, no Postgres, cada comando vê o que já foi comitado
+    (READ COMMITTED, o padrão). Com REPEATABLE READ a leitura feita depois da
+    espera mostraria o banco de ANTES dela, e a fila não protegeria nada. Se
+    alguém mudar o nível de isolamento da app, é aqui que fica sabendo."""
+    with Session(app_engine) as db:
+        assert db.scalar(text("SHOW transaction_isolation")) == "read committed"
+
+
+def test_jornada_que_o_banco_recusa_na_volta_vira_409_e_continua_apagada(
     client, auth_headers, monkeypatch
 ):
+    """Conferir "há outra em curso?" e gravar não são o mesmo instante: outra
+    jornada pode começar entre os dois. O banco recusa a segunda em curso
+    (índice único) — e isso é um 409 que manda tentar de novo, não um 500. A
+    jornada continua entre os apagados, e a tentativa seguinte a traz em pausa."""
     h = auth_headers()
-    mid = _memoria(client, h)
-    client.delete(f"/memories/{mid}", headers=h)
+    antiga = _jornada(client, h, start=True)
+    client.delete(f"/journeys/{antiga}", headers=h)
+    _jornada(client, h, start=True)
 
-    def recusa(*a, **k):
-        raise IntegrityError("UPDATE", {}, Exception("índice único"))
-
-    monkeypatch.setattr(trash_service, "_revive_memory", recusa)
-
-    r = client.post(f"/memories/{mid}/restore", headers=h)
+    with monkeypatch.context() as so_aqui:
+        # A leitura ainda não viu a jornada que acabou de começar.
+        so_aqui.setattr(journey_repository, "has_active_journey", lambda *_, **__: False)
+        r = client.post(f"/journeys/{antiga}/restore", headers=h)
 
     assert r.status_code == 409
     assert r.json()["detail"] == "Não foi possível restaurar agora. Tente de novo."
-    assert client.get(f"/memories/{mid}", headers=h).status_code == 404
+    assert client.get(f"/journeys/{antiga}", headers=h).status_code == 404
+    de_novo = client.post(f"/journeys/{antiga}/restore", headers=h)
+    assert (de_novo.status_code, de_novo.json()["status"]) == (200, "paused")
+
+
+def test_lugar_que_o_banco_recusa_na_volta_vira_409_e_a_memoria_continua_apagada(
+    client, auth_headers, monkeypatch
+):
+    """O mesmo para o lugar no rastro: outra escrita pode ocupá-lo entre a
+    leitura das posições e a gravação."""
+    h = auth_headers()
+    a, b = _memoria(client, h), _memoria(client, h)
+    jid = _jornada(client, h, start=True)
+    _por_no_rastro(client, h, jid, a, b)
+    client.delete(f"/memories/{a}", headers=h)
+    client.patch(f"/journeys/{jid}/points/reorder", headers=h, json={"memory_ids": [b]})
+
+    with monkeypatch.context() as so_aqui:
+        # A leitura das posições ainda não viu o lugar ocupado.
+        so_aqui.setattr(trash_repository, "active_positions", lambda *_, **__: set())
+        r = client.post(f"/memories/{a}/restore", headers=h)
+
+    assert r.status_code == 409
+    assert r.json()["detail"] == "Não foi possível restaurar agora. Tente de novo."
+    assert client.get(f"/memories/{a}", headers=h).status_code == 404
+    assert _rastro(client, h, jid) == [(b, 1)]
+    assert client.post(f"/memories/{a}/restore", headers=h).status_code == 200
+    assert _rastro(client, h, jid) == [(b, 1), (a, 2)]
 
 
 def test_o_expurgo_trava_a_memoria_antes_de_ler_as_fotos(
@@ -825,3 +1018,106 @@ def test_o_expurgo_trava_a_memoria_antes_de_ler_as_fotos(
     assert relatorio.memories == 1
     assert cofre == ["m/quase.jpg"]
     assert db_session.scalar(select(Memory.id).where(Memory.id == uuid.UUID(mid))) is None
+
+
+def test_o_expurgo_trava_a_jornada_antes_de_ler_a_capa(
+    client, auth_headers, db_session, monkeypatch, cofre
+):
+    """O mesmo para a jornada e a capa escolhida dela: o arquivo não pode ir
+    para a fila de exclusão de uma jornada que voltou no meio da passada."""
+    h = auth_headers()
+    jid = _jornada(client, h)
+    db_session.execute(text("UPDATE journeys SET cover_image_path = 'c/quase.jpg'"))
+    db_session.commit()
+    client.delete(f"/journeys/{jid}", headers=h)
+    _envelhecer(db_session, "journeys", settings.PURGE_DELETED_AFTER_DAYS + 1)
+
+    no_meio: list[str] = []
+    enfileirar = purge_service.enqueue_files
+
+    def enfileirar_com_intruso(db, paths):
+        with db.get_bind().connect() as intruso:
+            intruso.execute(text("SET lock_timeout = '300ms'"))
+            try:
+                intruso.execute(
+                    text("UPDATE journeys SET deleted_at = NULL WHERE id = :id"),
+                    {"id": jid},
+                )
+                intruso.commit()
+                no_meio.append("reviveu")
+            except OperationalError:
+                intruso.rollback()
+                no_meio.append("esperou")
+        return enfileirar(db, paths)
+
+    monkeypatch.setattr(purge_service, "enqueue_files", enfileirar_com_intruso)
+
+    relatorio = purge_service.purge_expired(db_session)
+
+    assert no_meio == ["esperou"]
+    assert relatorio.journeys == 1
+    assert cofre == ["c/quase.jpg"]
+    assert db_session.scalar(select(Journey.id).where(Journey.id == uuid.UUID(jid))) is None
+
+
+def _ate_alguem_esperar(db_session, limite: float = 10.0) -> None:
+    """Espera até alguma conexão do banco ficar parada numa trava."""
+    fim = time.monotonic() + limite
+    while time.monotonic() < fim:
+        parados = db_session.scalar(text("SELECT count(*) FROM pg_locks WHERE NOT granted"))
+        db_session.rollback()
+        if parados:
+            return
+        time.sleep(0.02)
+    raise AssertionError("ninguém ficou esperando uma trava")
+
+
+@pytest.mark.parametrize("recurso", ["memories", "journeys"])
+def test_a_volta_que_chega_antes_faz_o_expurgo_esperar_e_deixar_em_paz(
+    client, auth_headers, db_session, monkeypatch, cofre, recurso
+):
+    """A outra ordem da mesma corrida: a restauração pega a linha primeiro, e
+    uma passada do expurgo — com um corte que a alcançaria — chega antes de ela
+    gravar. O expurgo espera, relê e vê que a linha já não está apagada: não a
+    leva, e não põe o arquivo dela na fila de exclusão."""
+    h = auth_headers()
+    if recurso == "memories":
+        alvo = _memoria(client, h)
+        _foto(db_session, alvo, "m/voltou.jpg")
+    else:
+        alvo = _jornada(client, h)
+        db_session.execute(text("UPDATE journeys SET cover_image_path = 'c/voltou.jpg'"))
+        db_session.commit()
+    client.delete(f"/{recurso}/{alvo}", headers=h)
+    _envelhecer(db_session, recurso, 5)
+    nome = "_revive_memory" if recurso == "memories" else "_revive_journey"
+    reviver = getattr(trash_service, nome)
+    passadas: list[object] = []
+
+    def expurgar():
+        try:
+            with Session(db_session.get_bind()) as propria:
+                passadas.append(purge_service.purge_expired(propria, older_than_days=1))
+        except Exception as falha:  # noqa: BLE001 - o teste mostra o que houve
+            passadas.append(falha)
+
+    expurgo = threading.Thread(target=expurgar)
+
+    def reviver_com_o_expurgo_chegando(db, **k):
+        # A linha já é da restauração (FOR UPDATE); o expurgo chega agora e fica
+        # parado nela até a restauração gravar.
+        expurgo.start()
+        _ate_alguem_esperar(db_session)
+        return reviver(db, **k)
+
+    monkeypatch.setattr(trash_service, nome, reviver_com_o_expurgo_chegando)
+
+    assert client.post(f"/{recurso}/{alvo}/restore", headers=h).status_code == 200
+    expurgo.join(timeout=10)
+
+    assert not expurgo.is_alive()
+    (relatorio,) = passadas
+    assert isinstance(relatorio, purge_service.PurgeReport), relatorio
+    assert (relatorio.memories, relatorio.journeys, relatorio.files_queued) == (0, 0, 0)
+    assert cofre == []
+    assert client.get(f"/{recurso}/{alvo}", headers=h).status_code == 200

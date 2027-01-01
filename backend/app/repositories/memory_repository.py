@@ -383,7 +383,7 @@ def soft_delete_image(db: Session, *, image: MemoryImage) -> None:
     db.commit()
 
 
-def soft_delete(db: Session, *, memory: Memory) -> None:
+def soft_delete(db: Session, *, memory: Memory) -> bool:
     """Soft delete: marca deleted_at = now(). A linha permanece no banco.
 
     Também soft-deleta o vínculo ativo da memória com qualquer jornada, no mesmo
@@ -397,8 +397,18 @@ def soft_delete(db: Session, *, memory: Memory) -> None:
     vínculo trazer de volta com ela (ver trash_repository). E apagar entra na
     fila da pessoa antes de marcar qualquer coisa, para nunca correr junto com
     uma restauração dela (`lock_owner`).
+
+    Devolve False, sem gravar nada, se a memória JÁ estava apagada quando a
+    vez chegou. Quem chama leu a memória viva ANTES da fila; outro DELETE igual
+    (toque duplo, dois aparelhos) pode ter passado na frente. Carimbar de novo
+    daria à memória um instante e ao vínculo outro — e restaurar a traria fora
+    da jornada, com o vínculo esperando um carimbo que ninguém mais tem. Por
+    isso a decisão é refeita DEPOIS da fila, numa leitura nova.
     """
     trash_repository.lock_owner(db, user_id=memory.user_id)
+    if get_by_id(db, user_id=memory.user_id, memory_id=memory.id) is None:
+        db.rollback()
+        return False
     memory.deleted_at = func.now()
     db.execute(
         sa_update(JourneyMemory)
@@ -409,6 +419,7 @@ def soft_delete(db: Session, *, memory: Memory) -> None:
         .values(deleted_at=func.now())
     )
     db.commit()
+    return True
 
 
 # --- Música ----------------------------------------------------------------

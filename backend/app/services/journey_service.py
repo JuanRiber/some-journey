@@ -532,4 +532,7 @@ def delete(db: Session, *, user_id: uuid.UUID, journey_id: uuid.UUID) -> None:
     journey = journey_repository.get_journey(db, user_id=user_id, journey_id=journey_id)
     if journey is None:
         raise JourneyNotFoundError()
-    journey_repository.soft_delete(db, journey=journey)
+    # False: outro DELETE igual apagou primeiro, enquanto este esperava a vez.
+    # A resposta é a de quem chegou depois.
+    if not journey_repository.soft_delete(db, journey=journey):
+        raise JourneyNotFoundError()

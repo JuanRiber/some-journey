@@ -407,7 +407,7 @@ def close_open_tracks(db: Session, *, journey_id: uuid.UUID) -> None:
     )
 
 
-def soft_delete(db: Session, *, journey: Journey) -> None:
+def soft_delete(db: Session, *, journey: Journey) -> bool:
     # Soft-delete a jornada E seus vínculos ativos no mesmo commit (atômico).
     # Sem isso os links ficariam vivos: a memória continuaria "ocupando o slot"
     # (índice único parcial uq_journey_memories_memory_active) — não entraria em
@@ -419,7 +419,18 @@ def soft_delete(db: Session, *, journey: Journey) -> None:
     # trazer de volta com ela (ver trash_repository). E apagar entra na fila da
     # pessoa antes de marcar qualquer coisa, para nunca correr junto com uma
     # restauração dela (`lock_owner`).
+    #
+    # Devolve False, sem gravar nada, se a jornada JÁ estava apagada quando a
+    # vez chegou. Quem chama leu a jornada viva ANTES da fila; outro DELETE
+    # igual (toque duplo, dois aparelhos) pode ter passado na frente. Carimbar
+    # de novo daria à jornada um instante e às paradas e aos trechos outro — e
+    # restaurar a traria VAZIA, com o resto esperando um carimbo que ninguém
+    # mais tem, até o expurgo levar. Por isso a decisão é refeita DEPOIS da
+    # fila, numa leitura nova.
     trash_repository.lock_owner(db, user_id=journey.user_id)
+    if get_journey(db, user_id=journey.user_id, journey_id=journey.id) is None:
+        db.rollback()
+        return False
     journey.deleted_at = func.now()
     db.execute(
         update(JourneyMemory)
@@ -444,3 +455,4 @@ def soft_delete(db: Session, *, journey: Journey) -> None:
         .values(deleted_at=func.now())
     )
     db.commit()
+    return True

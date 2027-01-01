@@ -91,8 +91,18 @@
   volta solta, e entra no rastro quando a jornada voltar — e o mesmo na ordem contrária. O
   que a pessoa desvinculou à mão não volta, e a memória que já entrou em outra jornada não é
   puxada de volta. **(impl.)**
-- **Não têm volta:** a foto e a música tiradas uma a uma (o arquivo da foto sai na hora),
-  a fase e o trecho de GPS apagado sozinho. **(impl.)**
+- **A memória volta para a jornada em que estava quando foi apagada**, e não para uma
+  anterior que tenha voltado nesse meio-tempo. Quando **duas jornadas apagadas** esperam
+  pela mesma memória (ela passou pelas duas, e as duas foram apagadas com ela viva), fica
+  com ela a que voltar primeiro; a outra volta sem ela. **(impl.)**
+- **O lugar no rastro não depende da ordem das voltas.** Quem estava no rastro quando a
+  jornada foi apagada fica onde estava; a parada que tinha saído antes, e cujo lugar foi
+  ocupado, vai para o fim — restaure a pessoa a memória primeiro ou a jornada. **(impl.)**
+- **Apagar o que já está apagado é 404**, também quando dois pedidos iguais chegam juntos:
+  o segundo não refaz a exclusão por cima da primeira. **(impl.)**
+- **Não têm volta:** a foto e a música tiradas uma a uma (o arquivo da foto é apagado na
+  hora; se essa remoção falhar, sai no expurgo), a fase e o trecho de GPS apagado sozinho.
+  **(impl.)**
 - Expurgar uma jornada não apaga as memórias dela, como excluí-la nunca apagou. **(impl.)**
 - Texto com caractere que o banco não guarda (NUL) é recusado com 422. **(impl.)**
 

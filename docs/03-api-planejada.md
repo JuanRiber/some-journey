@@ -198,7 +198,12 @@ de escritas (**429**).
 
 O vínculo entre memória e jornada só volta quando os **dois** lados estão de volta, em
 qualquer ordem. O que foi desvinculado à mão não volta, e a memória que entrou em outra
-jornada depois não é puxada de volta. Ver [`04-decisoes-tecnicas.md`](04-decisoes-tecnicas.md).
+jornada depois não é puxada de volta. A memória apagada volta para a jornada em que estava
+ao ser apagada; se duas jornadas apagadas esperam pela mesma memória, fica com ela a que
+for restaurada primeiro. Ver [`04-decisoes-tecnicas.md`](04-decisoes-tecnicas.md).
+
+`DELETE` de uma memória ou jornada já apagada → **404**, também quando dois pedidos iguais
+chegam juntos: o segundo não refaz a exclusão.
 
 ## Exemplos de payload
 
